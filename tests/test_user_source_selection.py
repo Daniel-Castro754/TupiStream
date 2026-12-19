@@ -195,7 +195,7 @@ class TestSelectedRoutes:
 class TestConfigureSourcePicker:
     def test_renderiza_toggle_para_todas_as_fontes(self):
         html = _build_config_html()
-        assert html.count('class="source-toggle"') == 11
+        assert html.count('class="source-toggle"') == 15
         for source_id in (
             "apache",
             "comando",

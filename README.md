@@ -33,6 +33,24 @@ Tupi Stream reúne múltiplas fontes de filmes e séries em português brasileir
 | 📚 Internet Archive | API pública | Domínio público e licenças abertas |
 | TorrentGalaxy, 1337x e RuTracker | HTML | Fontes opcionais, com disponibilidade variável |
 
+### Vídeo direto (sem torrent)
+
+Estas fontes entregam o vídeo por HTTPS e tocam direto no Stremio, sem Real-Debrid, sem P2P e **sem login**. Vêm desmarcadas em `/configure`; marque para usar.
+
+| Fonte | Tipo | Observações |
+|---|---|---|
+| 📽 Internet Archive (vídeo) | API pública | MP4 de obras em domínio público ou licença Creative Commons |
+| 🌍 Wikimedia Commons | API pública | Filmes e curtas livres; acervo pequeno |
+| ▶️ YouTube (canais licenciados) | YouTube Data API v3 | Filmes completos de canais escolhidos pelo administrador; abre no YouTube |
+
+| 📺 Onde assistir grátis (BR) | TMDB / JustWatch | Mostra em quais serviços o título está grátis ou com anúncios; abre a página no navegador |
+
+**Onde assistir grátis:** disponível quando o administrador define `TMDB_ACCESS_TOKEN` (token de acesso de leitura v4 do TMDB, enviado em cabeçalho; a chave v3 não serve). Consulta o TMDB pelo ID IMDb e a região de `TMDB_WATCH_REGION` (padrão `BR`), sem depender do IP do servidor. Lista só serviços grátis ou com anúncios, nunca assinatura, aluguel ou compra, e não pede login. Funciona para filmes e séries. Os dados de disponibilidade são do JustWatch. Este produto usa a API do TMDB, mas não é endossado nem certificado por ele.
+
+**YouTube:** a fonte só aparece disponível quando o administrador define `YOUTUBE_API_KEY` e `YOUTUBE_CHANNEL_IDS` (até 5 IDs `UC...` de distribuidores licenciados) no `.env`. Ela nunca busca no YouTube inteiro. Um vídeo só aparece quando o título e o ano conferem e a duração passa de 60 minutos; títulos com "Dublado" são marcados e vão primeiro. Cada busca gasta 100 unidades da cota diária da API, por isso os resultados ficam em cache por 24 horas (6 horas quando não há resultado). A chave vai em cabeçalho HTTP, não na URL, e não é pedida ao usuário final.
+
+Para não confundir refilmagens com o original, essas fontes só mostram um vídeo quando o título é idêntico **e** o ano confere (tolerância de um ano). Sem o ano do filme, não mostram nada. Domínio público varia por país: confira se a obra é livre onde você está. As opções de vídeo direto aparecem depois dos torrents e não ocupam o lugar deles.
+
 ### Como priorizar áudio em português brasileiro
 
 1. Abra a página `/configure` da instância e selecione **Português (Brasil)** na preferência de áudio. O Stremio não envia a preferência do player na consulta do addon.

@@ -1,6 +1,7 @@
 """Rótulos de texto para a lista de streams do Stremio."""
 
 from app.media_tags import release_quality, release_tags
+from app.models.direct import DirectResult
 from app.models.torrent import TorrentResult
 
 ADDON_LABEL = "Tupi Stream"
@@ -63,3 +64,23 @@ def build_stream_title(torrent: TorrentResult, has_play_url: bool, p2p: bool = F
         title = title.removesuffix(" [Internet Archive]")
     lines = [" • ".join(_unique(tags)), " • ".join(details), title]
     return "\n".join(line for line in lines if line)
+
+
+def build_direct_name(result: DirectResult) -> str:
+    quality = result.quality if result.quality.casefold() != "desconhecida" else ""
+    audio = "Dublado" if result.dubbed else ""
+    return " • ".join(p for p in (ADDON_LABEL, audio, result.license or "Grátis", quality) if p)
+
+
+def build_direct_title(result: DirectResult) -> str:
+    mode = {"external": "Abre no navegador", "youtube": "Abre no YouTube"}.get(
+        result.kind, "Vídeo direto"
+    )
+    details = [d for d in (mode, result.size, result.source) if d]
+    heading = " ".join(result.title.split())
+    if result.year:
+        heading = f"{heading} ({result.year})"
+    lines = [" • ".join(details), heading]
+    if result.note:
+        lines.append(result.note)
+    return "\n".join(lines)
