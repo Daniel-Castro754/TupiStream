@@ -80,6 +80,10 @@ class ArchiveVideoProvider(DirectProvider):
     stability = "estável"
     kind_label = "Vídeo direto / domínio público"
 
+    # A busca ordena por downloads; o título exato costuma estar além dos
+    # primeiros itens ("Nosferatu" ficava fora dos 8 primeiros entre 43).
+    # Pedir mais linhas custa só alguns campos de texto.
+    SEARCH_ROWS = 50
     MAX_CANDIDATES = 8
     MAX_CONCURRENT_METADATA = 4
     MAX_RESULTS = 3
@@ -104,7 +108,7 @@ class ArchiveVideoProvider(DirectProvider):
         url = (
             f"{self.base_url}/advancedsearch.php?q={quote(search_query, safe='')}"
             "&fl[]=identifier&fl[]=title&fl[]=year&fl[]=licenseurl"
-            f"&sort[]=downloads%20desc&rows={self.MAX_CANDIDATES}&page=1&output=json"
+            f"&sort[]=downloads%20desc&rows={self.SEARCH_ROWS}&page=1&output=json"
         )
         response = await self._get(url)
         if not response:
@@ -122,7 +126,7 @@ class ArchiveVideoProvider(DirectProvider):
 
         wanted = normalize_release_title(query)
         candidates: list[tuple[str, str, str | None]] = []
-        for doc in docs[: self.MAX_CANDIDATES]:
+        for doc in docs[: self.SEARCH_ROWS]:
             if not isinstance(doc, dict):
                 continue
             identifier = doc.get("identifier")
@@ -136,6 +140,7 @@ class ArchiveVideoProvider(DirectProvider):
             license_url = doc.get("licenseurl")
             candidates.append((identifier, title, license_url if isinstance(license_url, str) else None))
 
+        candidates = candidates[: self.MAX_CANDIDATES]
         semaphore = asyncio.Semaphore(self.MAX_CONCURRENT_METADATA)
 
         async def resolve(item: tuple[str, str, str | None]) -> DirectResult | None:

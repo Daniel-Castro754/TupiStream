@@ -136,6 +136,20 @@ class TestArchiveVideo:
         assert await provider.search_direct("Nosferatu", "tt1", "movie", 1922) == []
 
     @pytest.mark.asyncio
+    async def test_titulo_exato_alem_dos_primeiros_resultados_ainda_e_achado(self):
+        # Regressão medida na API real: 43 itens de "Nosferatu" 1922, ordenados
+        # por downloads; o título exato não estava entre os 8 primeiros.
+        ruido = [
+            {"identifier": f"ruido-{i}", "title": f"Nosferatu: edição {i}", "year": "1922"}
+            for i in range(20)
+        ]
+        alvo = {"identifier": "turner_video_10", "title": "Nosferatu", "year": 1922}
+        provider = self._provider(ruido + [alvo], [{"name": "10.mp4", "size": "9", "height": "1080"}])
+        results = await provider.search_direct("Nosferatu", "tt1", "movie", 1922)
+        assert [r.target for r in results] == ["https://archive.org/download/turner_video_10/10.mp4"]
+        assert "rows=50" in provider._get.await_args_list[0].args[0]
+
+    @pytest.mark.asyncio
     async def test_sem_ano_ou_serie_nao_busca(self):
         provider = self._provider([], [])
         assert await provider.search_direct("Nosferatu", "tt1", "movie", None) == []
