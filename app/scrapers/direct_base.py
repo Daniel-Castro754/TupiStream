@@ -48,6 +48,15 @@ class DirectProvider(BaseScraper):
     SUPPORTED_TYPES = ("movie",)
     #: Rótulo mostrado na tela de configuração.
     kind_label: str = "Vídeo direto"
+    #: TTL do cache de resultados (None = padrão do servidor). Fontes com cota
+    #: baixa, como o YouTube, guardam por mais tempo.
+    cache_ttl: int | None = None
+    negative_cache_ttl: int | None = None
+
+    @classmethod
+    def is_configured(cls) -> bool:
+        """False quando a fonte precisa de configuração do servidor que falta."""
+        return True
 
     async def search(
         self,

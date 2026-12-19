@@ -68,7 +68,8 @@ def build_stream_title(torrent: TorrentResult, has_play_url: bool, p2p: bool = F
 
 def build_direct_name(result: DirectResult) -> str:
     quality = result.quality if result.quality.casefold() != "desconhecida" else ""
-    return " • ".join(p for p in (ADDON_LABEL, result.license or "Grátis", quality) if p)
+    audio = "Dublado" if result.dubbed else ""
+    return " • ".join(p for p in (ADDON_LABEL, audio, result.license or "Grátis", quality) if p)
 
 
 def build_direct_title(result: DirectResult) -> str:

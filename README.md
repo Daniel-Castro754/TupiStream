@@ -41,6 +41,9 @@ Estas fontes entregam o vídeo por HTTPS e tocam direto no Stremio, sem Real-Deb
 |---|---|---|
 | 📽 Internet Archive (vídeo) | API pública | MP4 de obras em domínio público ou licença Creative Commons |
 | 🌍 Wikimedia Commons | API pública | Filmes e curtas livres; acervo pequeno |
+| ▶️ YouTube (canais licenciados) | YouTube Data API v3 | Filmes completos de canais escolhidos pelo administrador; abre no YouTube |
+
+**YouTube:** a fonte só aparece disponível quando o administrador define `YOUTUBE_API_KEY` e `YOUTUBE_CHANNEL_IDS` (até 5 IDs `UC...` de distribuidores licenciados) no `.env`. Ela nunca busca no YouTube inteiro. Um vídeo só aparece quando o título e o ano conferem e a duração passa de 60 minutos; títulos com "Dublado" são marcados e vão primeiro. Cada busca gasta 100 unidades da cota diária da API, por isso os resultados ficam em cache por 24 horas (6 horas quando não há resultado). A chave vai em cabeçalho HTTP, não na URL, e não é pedida ao usuário final.
 
 Para não confundir refilmagens com o original, essas fontes só mostram um vídeo quando o título é idêntico **e** o ano confere (tolerância de um ano). Sem o ano do filme, não mostram nada. Domínio público varia por país: confira se a obra é livre onde você está. As opções de vídeo direto aparecem depois dos torrents e não ocupam o lugar deles.
 

@@ -269,10 +269,10 @@ class TestCommonsVideo:
 
 class TestRegistry:
     def test_ids_diretos_e_de_torrent_nao_se_misturam(self):
-        assert DIRECT_SOURCE_IDS == {"archivevideo", "commonsvideo"}
+        assert DIRECT_SOURCE_IDS == {"archivevideo", "commonsvideo", "youtube"}
         assert not DIRECT_SOURCE_IDS & TORRENT_SOURCE_IDS
-        selected = parse_source_ids("commonsvideo,yts,archivevideo")
-        assert ordered_source_ids(selected) == ["yts", "archivevideo", "commonsvideo"]
+        selected = parse_source_ids("youtube,commonsvideo,yts,archivevideo")
+        assert ordered_source_ids(selected) == ["yts", "archivevideo", "commonsvideo", "youtube"]
 
     def test_fontes_diretas_aparecem_desmarcadas_na_configuracao(self):
         html = _build_config_html()
@@ -428,3 +428,173 @@ class TestAggregatorDirect:
                 "tt1", "movie", "req", selected_sources=frozenset({"yts", "archivevideo"})
             )
         assert keys[0] == keys[1] and keys[0].endswith("sources=yts")
+
+
+CANAL = "UC" + "a" * 22
+CANAL_2 = "UC" + "b" * 22
+
+
+class TestYouTube:
+    def _provider(self, monkeypatch, items_por_canal, detalhes, canais=(CANAL,)):
+        from app.models.config import settings
+        from app.scrapers.youtube_video import YouTubeVideoProvider
+
+        monkeypatch.setattr(settings, "YOUTUBE_API_KEY", "chave-secreta-de-teste")
+        monkeypatch.setattr(settings, "YOUTUBE_CHANNEL_IDS", ",".join(canais))
+        provider = YouTubeVideoProvider()
+
+        async def fake_get(url, **kwargs):
+            if "/search?" in url:
+                canal = next(c for c in canais if c in url)
+                return _response({"items": items_por_canal.get(canal, [])})
+            return _response({"items": detalhes})
+
+        provider._get = AsyncMock(side_effect=fake_get)
+        return provider
+
+    @staticmethod
+    def _item(video_id, title, channel="Filmelier TV"):
+        return {"id": {"videoId": video_id}, "snippet": {"title": title, "channelTitle": channel}}
+
+    @staticmethod
+    def _detail(video_id, duration="PT2H35M10S", definition="hd"):
+        return {"id": video_id, "contentDetails": {"duration": duration, "definition": definition}}
+
+    def test_parse_de_canais_e_duracao(self):
+        from app.scrapers.youtube_video import duration_minutes, parse_channel_ids
+
+        assert parse_channel_ids(f"{CANAL}, {CANAL},invalido,{CANAL_2}") == [CANAL, CANAL_2]
+        assert len(parse_channel_ids(",".join("UC" + str(i) * 22 for i in range(9)))) == 5
+        assert duration_minutes("PT2H35M10S") == pytest.approx(155 + 10 / 60)
+        assert duration_minutes("PT45S") == pytest.approx(0.75)
+        assert duration_minutes("P1D") is None and duration_minutes("") is None
+
+    def test_sem_chave_ou_sem_canais_a_fonte_fica_indisponivel(self, monkeypatch):
+        from app.models.config import settings
+        from app.scrapers.youtube_video import YouTubeVideoProvider
+
+        monkeypatch.setattr(settings, "YOUTUBE_API_KEY", "")
+        monkeypatch.setattr(settings, "YOUTUBE_CHANNEL_IDS", CANAL)
+        assert not YouTubeVideoProvider.is_configured()
+        monkeypatch.setattr(settings, "YOUTUBE_API_KEY", "k")
+        monkeypatch.setattr(settings, "YOUTUBE_CHANNEL_IDS", "nao-e-um-canal")
+        assert not YouTubeVideoProvider.is_configured()
+        monkeypatch.setattr(settings, "YOUTUBE_CHANNEL_IDS", CANAL)
+        assert YouTubeVideoProvider.is_configured()
+
+    def test_nao_instancia_sem_configuracao_e_aparece_indisponivel_na_tela(self, monkeypatch):
+        from app.models.config import settings
+        from app.services.stream_aggregator import _build_direct_list
+
+        monkeypatch.setattr(settings, "YOUTUBE_API_KEY", "")
+        assert all(p.name != "YouTube (canais licenciados)" for p in _build_direct_list())
+        html = _build_config_html()
+        assert 'data-source-id="youtube" disabled' in html
+
+    @pytest.mark.asyncio
+    async def test_aceita_titulo_ano_e_duracao_e_marca_dublado(self, monkeypatch):
+        provider = self._provider(
+            monkeypatch,
+            {CANAL: [self._item("AAAAAAAAAAA", "Duna (2021) | Filme Completo Dublado")]},
+            [self._detail("AAAAAAAAAAA")],
+        )
+        results = await provider.search_direct("Duna", "tt1160419", "movie", 2021)
+        assert len(results) == 1
+        r = results[0]
+        assert (r.kind, r.target, r.dubbed, r.quality) == ("youtube", "AAAAAAAAAAA", True, "HD")
+        assert r.audio_languages == ["pt-br"]
+        assert r.title == "Duna" and "Filmelier TV" in r.source
+
+    @pytest.mark.asyncio
+    async def test_recusa_ano_titulo_e_duracao_errados(self, monkeypatch):
+        provider = self._provider(
+            monkeypatch,
+            {CANAL: [
+                self._item("AAAAAAAAAAA", "Duna (1984) Filme Completo"),   # outro ano
+                self._item("BBBBBBBBBBB", "Duna 2021 Análise e Explicação"),  # outro título
+                self._item("CCCCCCCCCCC", "Duna (2021) Trailer Oficial"),   # curto
+                self._item("DDDDDDDDDDD", "Duna Filme Completo Dublado"),   # sem ano
+            ]},
+            [self._detail("CCCCCCCCCCC", duration="PT2M30S")],
+        )
+        assert await provider.search_direct("Duna", "tt1", "movie", 2021) == []
+
+    @pytest.mark.asyncio
+    async def test_varios_canais_sem_duplicar_e_sem_ano_nao_busca(self, monkeypatch):
+        item = self._item("AAAAAAAAAAA", "Duna (2021) Filme Completo")
+        provider = self._provider(
+            monkeypatch, {CANAL: [item], CANAL_2: [item]}, [self._detail("AAAAAAAAAAA")],
+            canais=(CANAL, CANAL_2),
+        )
+        assert len(await provider.search_direct("Duna", "tt1", "movie", 2021)) == 1
+        provider._get.reset_mock()
+        assert await provider.search_direct("Duna", "tt1", "movie", None) == []
+        provider._get.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_chave_vai_em_cabecalho_e_nunca_na_url(self, monkeypatch):
+        provider = self._provider(
+            monkeypatch, {CANAL: [self._item("AAAAAAAAAAA", "Duna (2021)")]},
+            [self._detail("AAAAAAAAAAA")],
+        )
+        await provider.search_direct("Duna", "tt1", "movie", 2021)
+        assert provider.client.headers["X-Goog-Api-Key"] == "chave-secreta-de-teste"
+        for call in provider._get.await_args_list:
+            assert "chave-secreta" not in call.args[0] and "key=" not in call.args[0]
+
+    @pytest.mark.asyncio
+    async def test_cota_esgotada_pausa_a_fonte(self, monkeypatch):
+        from app.scrapers.youtube_video import YouTubeVideoProvider  # noqa: F401
+
+        provider = self._provider(monkeypatch, {}, [])
+
+        async def bloqueado(url, **kwargs):
+            provider.last_error = "HTTP 403: provável bloqueio anti-bot/Cloudflare"
+            return None
+
+        provider._get = AsyncMock(side_effect=bloqueado)
+        assert await provider.search_direct("Duna", "tt1", "movie", 2021) == []
+        assert provider.last_error == "YouTube: cota esgotada ou chave inválida"
+        assert provider.rate_limited_until > 0
+
+    def test_ytid_invalido_e_recusado(self, monkeypatch):
+        provider = self._provider(monkeypatch, {}, [])
+        ruim = DirectResult(kind="youtube", target="../../x", title="t", source="s")
+        bom = DirectResult(kind="youtube", target="AAAAAAAAAAA", title="t", source="s")
+        assert provider.validated([ruim, bom]) == [bom]
+
+    @pytest.mark.asyncio
+    async def test_dublado_vem_primeiro_e_cache_e_longo(self, monkeypatch):
+        provider = self._provider(monkeypatch, {}, [])
+        provider.search_direct = AsyncMock(return_value=[
+            DirectResult(kind="youtube", target="AAAAAAAAAAA", title="Duna", source="s",
+                         quality="HD", dubbed=False),
+            DirectResult(kind="youtube", target="BBBBBBBBBBB", title="Duna", source="s",
+                         quality="SD", dubbed=True, audio_languages=["pt-br"]),
+        ])
+        with (
+            patch("app.services.stream_aggregator._build_scraper_list", return_value=[]),
+            patch("app.services.stream_aggregator._build_direct_list", return_value=[provider]),
+        ):
+            aggregator = StreamAggregator()
+        memory = _MemoryCache()
+        ttls = {}
+        original_set = memory.set
+
+        async def record(key, value, ttl=None):
+            ttls[key] = ttl
+            await original_set(key, value, ttl)
+
+        memory.set = record
+        with (
+            patch("app.services.stream_aggregator.cache", memory),
+            patch.object(StreamAggregator, "_fetch_title", AsyncMock(return_value=("Duna", "Duna"))),
+            patch.object(StreamAggregator, "_fetch_year", AsyncMock(return_value=2021)),
+        ):
+            streams = await aggregator.get_streams(
+                "tt1160419", "movie", "req", selected_sources=frozenset({"youtube"})
+            )
+        assert [s.ytId for s in streams] == ["BBBBBBBBBBB", "AAAAAAAAAAA"]
+        assert "Dublado" in streams[0].name and "Dublado" not in streams[1].name
+        assert ttls["direct:v1:youtube:tt1160419:movie"] == 24 * 3600
+        assert "infoHash" not in streams[0].model_dump(exclude_none=True)

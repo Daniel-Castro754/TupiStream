@@ -48,6 +48,10 @@ SCRAPER_UI_INFO: dict[str, dict[str, str]] = {
         "emoji": "&#x1F30D;",
         "description": "Filmes e curtas livres do Wikimedia Commons, em reprodução direta. Acervo pequeno; complementa o Internet Archive.",
     },
+    "ENABLE_YOUTUBE": {
+        "emoji": "&#x25B6;",
+        "description": "Filmes completos de canais licenciados escolhidos pelo administrador. Abre no YouTube. Exige chave da API no servidor.",
+    },
     "ENABLE_TORRENT_GALAXY": {
         "emoji": "&#x1F6E1;",
         "description": "Domínio principal sem DNS; mirrors testados responderam 403 anti-bot.",
@@ -76,6 +80,7 @@ SOURCE_TYPE_BY_FLAG = {
     "ENABLE_ARCHIVE_ORG": "API pública / .torrent",
     "ENABLE_ARCHIVE_VIDEO": "Vídeo direto / domínio público",
     "ENABLE_COMMONS_VIDEO": "Vídeo direto / conteúdo livre",
+    "ENABLE_YOUTUBE": "YouTube / canais licenciados",
     "ENABLE_APACHE_TORRENT": "WordPress / HTML",
     "ENABLE_COMANDO_FILMES": "WordPress / HTML",
     "ENABLE_HDR_TORRENT": "WordPress / HTML",
@@ -97,8 +102,17 @@ OPTIONAL_SOURCE_FLAGS = frozenset(
         # Vídeo direto: opt-in, para não mudar as instalações existentes.
         "ENABLE_ARCHIVE_VIDEO",
         "ENABLE_COMMONS_VIDEO",
+        "ENABLE_YOUTUBE",
     }
 )
+
+
+def _source_available(flag_name: str, scraper_cls: type) -> bool:
+    """Habilitada pelo administrador e, quando exige, com a configuração presente."""
+    if not getattr(settings, flag_name, False):
+        return False
+    is_configured = getattr(scraper_cls, "is_configured", None)
+    return bool(is_configured()) if callable(is_configured) else True
 
 
 def _get_scraper_entries() -> tuple[list[dict[str, str]], list[dict[str, str]]]:
@@ -117,7 +131,7 @@ def _get_scraper_entries() -> tuple[list[dict[str, str]], list[dict[str, str]]]:
             "description": meta.get("description", "Sem nota operacional cadastrada."),
             "stability": STABILITY_LABELS.get(stability, stability.replace("_", " ").title()),
             "type": SOURCE_TYPE_BY_FLAG.get(flag_name, "Fonte externa"),
-            "enabled": "true" if getattr(settings, flag_name, False) else "false",
+            "enabled": "true" if _source_available(flag_name, scraper_cls) else "false",
             "default_selected": "false" if flag_name in OPTIONAL_SOURCE_FLAGS else "true",
         }
         if entry["enabled"] == "true":

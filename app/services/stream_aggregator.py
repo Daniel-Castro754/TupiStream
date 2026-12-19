@@ -26,6 +26,7 @@ from app.scrapers.micoleao import MicoLeaoScraper
 from app.scrapers.rutracker import RuTrackerScraper
 from app.scrapers.torrent_1337x import Torrent1337xScraper
 from app.scrapers.torrent_galaxy import TorrentGalaxyScraper
+from app.scrapers.youtube_video import YouTubeVideoProvider
 from app.scrapers.yts import YTSScraper
 from app.services.cache import CacheWriteError, cache
 from app.services.labeler import (
@@ -44,6 +45,8 @@ QUALITY_ORDER: dict[str, int] = {
     "4K HDR": 0,
     "4K DolbyVision": 0,
     "2160p": 0,
+    "HD": 2,
+    "SD": 3,
     "1080p": 1,
     "720p": 2,
     "480p": 3,
@@ -117,6 +120,7 @@ SCRAPER_REGISTRY: list[tuple[str, type[BaseScraper]]] = [
 DIRECT_REGISTRY: list[tuple[str, type[DirectProvider]]] = [
     ("ENABLE_ARCHIVE_VIDEO", ArchiveVideoProvider),
     ("ENABLE_COMMONS_VIDEO", CommonsVideoProvider),
+    ("ENABLE_YOUTUBE", YouTubeVideoProvider),
 ]
 
 SOURCE_ID_BY_FLAG: dict[str, str] = {
@@ -133,6 +137,7 @@ SOURCE_ID_BY_FLAG: dict[str, str] = {
     "ENABLE_RUTRACKER": "rutracker",
     "ENABLE_ARCHIVE_VIDEO": "archivevideo",
     "ENABLE_COMMONS_VIDEO": "commonsvideo",
+    "ENABLE_YOUTUBE": "youtube",
 }
 ALL_REGISTRY: list[tuple[str, type[BaseScraper]]] = [*SCRAPER_REGISTRY, *DIRECT_REGISTRY]
 SOURCE_ID_BY_CLASS = {
@@ -267,7 +272,7 @@ def _build_direct_list() -> list[DirectProvider]:
     """Instancia apenas os provedores de vídeo direto habilitados."""
     active: list[DirectProvider] = []
     for flag_name, provider_cls in DIRECT_REGISTRY:
-        if getattr(settings, flag_name, False):
+        if getattr(settings, flag_name, False) and provider_cls.is_configured():
             provider = provider_cls()
             active.append(provider)
             logger.info(f"[REGISTRY] ✅ {provider.name} ({provider.stability}) [direto]")
@@ -975,7 +980,7 @@ class StreamAggregator:
 
         results = sorted(
             {r.target: r for r in found}.values(),
-            key=lambda r: (_quality_score(r.quality), r.title),
+            key=lambda r: (not r.dubbed, _quality_score(r.quality), r.title),
         )[:MAX_DIRECT_STREAMS]
         return [self._formatar_direto(r) for r in results]
 
@@ -1044,7 +1049,11 @@ class StreamAggregator:
                 skip_until=None,
             )
             unique = list({r.target: r for r in resultado}.values())
-            ttl = settings.CACHE_TTL if unique else settings.NEGATIVE_CACHE_TTL_SECONDS
+            ttl = (
+                (provider.cache_ttl or settings.CACHE_TTL)
+                if unique
+                else (provider.negative_cache_ttl or settings.NEGATIVE_CACHE_TTL_SECONDS)
+            )
             await self._gravar_best_effort(
                 key, [r.model_dump() for r in unique], ttl, req_id
             )

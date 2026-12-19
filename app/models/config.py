@@ -87,6 +87,13 @@ class Settings(BaseSettings):
     # configuração, mas só rodam quando o usuário as marca.
     ENABLE_ARCHIVE_VIDEO: bool = True
     ENABLE_COMMONS_VIDEO: bool = True
+    # YouTube: só funciona com chave da YouTube Data API v3 e uma lista de
+    # canais licenciados (IDs "UC..." separados por vírgula). Sem os dois, a
+    # fonte fica indisponível. A chave é do administrador do servidor, nunca
+    # do usuário final, e não aparece em URL nem em log.
+    ENABLE_YOUTUBE: bool = True
+    YOUTUBE_API_KEY: str = ""
+    YOUTUBE_CHANNEL_IDS: str = ""
 
     # Todas as fontes ficam disponíveis na instalação padrão. As fontes
     # instáveis continuam protegidas pelo circuit breaker do agregador.
