@@ -23,21 +23,27 @@ Tupi Stream reúne múltiplas fontes de filmes e séries em português brasileir
 
 | Fonte | Tipo | Conteúdo |
 |---|---|---|
-| 🔥 Apache Torrent | Web scraping | Dublado / Dual Áudio |
-| 🎬 Comando Filmes | Web scraping | Dublado / Dual Áudio |
-| 🦁 MicoLeão Dublado | Web scraping | Foco em dublagem |
-| 📺 HDR Torrent | Web scraping | 4K / HDR / Dolby Vision |
-| 🌐 Brazuca Torrents | Addon proxy | Acervo brasileiro |
-| 📚 Internet Archive | API pública | Domínio público / licenças abertas |
+| 🔎 Índice BR | [Torrent Indexer](https://github.com/felipemarinho97/torrent-indexer) | Busca no índice em cache por ID IMDb e restringe a opções com indicação de áudio PT-BR |
+| 🦁 MicoLeão Dublado | Addon Stremio | Filmes por ID IMDb, com dublagem e dual áudio indicados separadamente |
+| 🌐 Brazuca Torrents | Addon Stremio | Filmes e episódios, sujeito a limites de requisições |
+| 🔥 Apache Torrent | WordPress | Dublado e dual áudio |
+| 🎬 Comando Filmes | WordPress | Dublado e dual áudio |
+| 📺 HDR Torrent | WordPress | 4K, HDR e Dolby Vision |
+| 🎞️ YTS | API JSON | Filmes em vários formatos |
+| 📚 Internet Archive | API pública | Domínio público e licenças abertas |
+| TorrentGalaxy, 1337x e RuTracker | HTML | Fontes opcionais, com disponibilidade variável |
 
-O Internet Archive funciona de forma diferente das demais fontes: utiliza a API pública do archive.org e é voltado principalmente a obras de domínio público ou disponibilizadas sob licenças abertas.
+### Como priorizar áudio em português brasileiro
 
-## 🚀 Instalação
+1. Abra a página `/configure` da instância e selecione **Português (Brasil)** na preferência de áudio. O Stremio não envia a preferência do player na consulta do addon.
+2. Marque **Índice BR** e **MicoLeão Dublado**. Mantenha as demais fontes desejadas. Para usar Real-Debrid, configure o token nessa página.
+3. Clique em **Instalar no Stremio**. Quem usa o manifesto geral `/manifest.json` já recebe as novas fontes habilitadas no servidor. Instalações com seleção de fontes na URL preservam essa seleção e precisam ser reconfiguradas para incluir as novas opções.
 
-1. Abra a página `/configure` da instância do Tupi Stream.
-2. Informe seu token Real-Debrid, caso queira utilizar o serviço.
-3. Escolha se também deseja exibir opções P2P.
-4. Clique em **Instalar no Stremio**.
+**Dublado PT-BR** significa que a fonte indicou dublagem brasileira. **Dual PT-BR/EN** indica duas faixas identificadas. **Dual** sozinho não garante português. As tags usam os metadados disponíveis e não verificam o áudio por reprodução. A lista prioriza o idioma escolhido, com opções que informam zero seeders no fim.
+
+O Índice BR consulta apenas o endpoint público `/search` com o ID IMDb e um limite de resultados. A busca externa é aproximada. O addon exige correspondência exata do ID, do hash e, para séries, do episódio. Não abre links de detalhes. O administrador pode desativar essa consulta com `ENABLE_INDEX_BR=false`.
+
+Consulte `/health` para ver a última resposta de cada fonte. **Disponível** na configuração indica que o servidor permite selecioná-la. A consulta ainda depende do domínio e da disponibilidade do provedor. Em caso de HTTP 429, o addon pausa a fonte pelo intervalo de `Retry-After`, limitado a sete dias, ou por cinco minutos se faltar uma indicação válida.
 
 ## ▶️ Modos de reprodução
 
@@ -170,10 +176,12 @@ StreamAggregator
   ├── SQLiteCache
   ├── ApacheTorrentScraper
   ├── ComandoFilmesScraper
+  ├── IndexBrScraper
   ├── MicoLeaoScraper
   ├── HDRTorrentScraper
   ├── BrazucaAddonScraper
-  └── ArchiveOrgScraper
+  ├── ArchiveOrgScraper e YTSScraper
+  └── TorrentGalaxyScraper, Torrent1337xScraper e RuTrackerScraper
   ↓
 RealDebridService (opcional)
   ↓

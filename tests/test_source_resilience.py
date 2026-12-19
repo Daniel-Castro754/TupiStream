@@ -86,10 +86,10 @@ class TestComandoFilmesAtual:
         response = MagicMock()
         response.text = html
         with patch.object(scraper, "_get", AsyncMock(return_value=response)):
-            torrent = await scraper._extrair_torrent(
+            torrents = await scraper._extrair_torrents(
                 "https://www.baixetorrents.net/interestelar-2025/"
             )
-        assert torrent is not None
+        [torrent] = torrents
         assert torrent.title == "Interestelar (2014)"
         await scraper.close()
 

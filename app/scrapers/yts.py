@@ -23,6 +23,7 @@ YTS_TRACKERS = [
 class YTSScraper(BaseScraper):
     """Busca filmes pela API JSON usando o IMDb ID para evitar homônimos."""
 
+    SUPPORTED_TYPES = ("movie",)
     name = "YTS"
     # The API response now announces this exact migration target, with a
     # 2026-04-10 sunset for yts.gg. Keep the old live origin as fallback, but

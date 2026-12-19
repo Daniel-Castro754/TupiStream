@@ -20,7 +20,7 @@ from app.services.configuration_store import (
     PrivateConfiguration,
     configuration_store,
 )
-from app.services.stream_aggregator import ordered_source_ids
+from app.services.stream_aggregator import ALL_SOURCE_IDS, ordered_source_ids
 
 router = APIRouter()
 ConfigurationIdPath = Annotated[
@@ -31,7 +31,7 @@ ConfigurationIdPath = Annotated[
 class CreateConfigurationRequest(BaseModel):
     rd_token: str = Field(min_length=1, max_length=256)
     include_p2p: bool = False
-    source_ids: list[str] = Field(min_length=1, max_length=10)
+    source_ids: list[str] = Field(min_length=1, max_length=len(ALL_SOURCE_IDS))
     preferred_audio: AudioPreference = DEFAULT_AUDIO
 
 

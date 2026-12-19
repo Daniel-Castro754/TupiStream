@@ -17,6 +17,7 @@ from app.scrapers.base import BaseScraper, set_req_id
 from app.scrapers.brazuca_addon import BrazucaAddonScraper
 from app.scrapers.comando_filmes import ComandoFilmesScraper
 from app.scrapers.hdr_torrent import HDRTorrentScraper
+from app.scrapers.index_br import IndexBrScraper
 from app.scrapers.micoleao import MicoLeaoScraper
 from app.scrapers.rutracker import RuTrackerScraper
 from app.scrapers.torrent_1337x import Torrent1337xScraper
@@ -91,6 +92,7 @@ SCRAPER_REGISTRY: list[tuple[str, type[BaseScraper]]] = [
     ("ENABLE_APACHE_TORRENT", ApacheTorrentScraper),
     ("ENABLE_COMANDO_FILMES", ComandoFilmesScraper),
     ("ENABLE_HDR_TORRENT",    HDRTorrentScraper),
+    ("ENABLE_INDEX_BR",       IndexBrScraper),
     ("ENABLE_MICOLEAO",       MicoLeaoScraper),
     ("ENABLE_BRAZUCA",        BrazucaAddonScraper),
     ("ENABLE_YTS",            YTSScraper),
@@ -104,6 +106,7 @@ SOURCE_ID_BY_FLAG: dict[str, str] = {
     "ENABLE_APACHE_TORRENT": "apache",
     "ENABLE_COMANDO_FILMES": "comando",
     "ENABLE_HDR_TORRENT": "hdr",
+    "ENABLE_INDEX_BR": "indexbr",
     "ENABLE_MICOLEAO": "micoleao",
     "ENABLE_BRAZUCA": "brazuca",
     "ENABLE_YTS": "yts",
@@ -183,12 +186,13 @@ class ScrapeOutcome:
     ok_sources: int = 0        # responderam sem erro (com ou sem resultado)
     failed_sources: int = 0    # erro, timeout ou indisponivel
     skipped_sources: int = 0   # circuit breaker aberto, ou nao usa texto
+    cooling_sources: int = 0
     ran: bool = True           # False = nem chegou a executar
 
     @property
     def confiavel(self) -> bool:
-        """Vazio so e informacao se alguma fonte respondeu bem."""
-        return self.ran and self.ok_sources > 0
+        """Falhas ou pausas de fontes selecionadas deixam a busca incompleta."""
+        return self.ran and self.ok_sources > 0 and not (self.failed_sources or self.cooling_sources)
 
     def combinar(self, outra: "ScrapeOutcome", torrents: list[TorrentResult]) -> "ScrapeOutcome":
         """Soma o diagnostico de duas rodadas sobre uma lista ja deduplicada."""
@@ -197,6 +201,7 @@ class ScrapeOutcome:
             ok_sources=self.ok_sources + outra.ok_sources,
             failed_sources=self.failed_sources + outra.failed_sources,
             skipped_sources=self.skipped_sources + outra.skipped_sources,
+            cooling_sources=self.cooling_sources + outra.cooling_sources,
             ran=self.ran or outra.ran,
         )
 
@@ -273,7 +278,7 @@ MIN_BUDGET_TITLE_FETCH = 2.0   # fetch de título Cinemeta/TMDB
 MAX_BUDGET_TITLE_FETCH = 4.0   # teto do fetch de título (não consome mais que isso)
 MIN_BUDGET_SCRAPERS = 1.0      # rodada de scrapers
 PLAY_SESSION_TTL_SECONDS = 1800  # 30 min — cobre delay, reload e navegacao entre conteudos
-STREAM_CACHE_VERSION = "v4"  # metadados de áudio, formato e codec
+STREAM_CACHE_VERSION = "v5"  # novas fontes brasileiras e variantes por post
 
 
 class SearchBusyError(RuntimeError):
@@ -606,13 +611,15 @@ class StreamAggregator:
                 resultado = ScrapeOutcome(ran=False)
 
             remaining = self._budget_para_scrapers(t_start)
+            # Muitos resultados estrangeiros não devem encerrar a busca brasileira.
+            n_br = sum("pt-br" in t.audio_languages for t in resultado.torrents)
             if (
-                len(resultado.torrents) < 3
+                n_br < 3
                 and titulo_original != titulo_ptbr
                 and remaining > MIN_BUDGET_SCRAPERS
             ):
                 logger.info(
-                    f"[{req_id}] Poucos resultados ({len(resultado.torrents)}), "
+                    f"[{req_id}] Poucos resultados PT-BR ({n_br}), "
                     f"segunda rodada (budget={remaining:.1f}s)..."
                 )
                 extras = await self._run_scrapers(
@@ -631,7 +638,7 @@ class StreamAggregator:
                     extras,
                     self._deduplicate(resultado.torrents + extras.torrents),
                 )
-            elif len(resultado.torrents) < 3 and titulo_original != titulo_ptbr:
+            elif n_br < 3 and titulo_original != titulo_ptbr:
                 logger.warning(
                     f"[{req_id}] Budget insuficiente para segunda rodada ({remaining:.1f}s)"
                 )
@@ -850,7 +857,11 @@ class StreamAggregator:
         agora = time.monotonic()
         scrapers_a_rodar: list[BaseScraper] = []
         pulados = 0
+        em_pausa = 0
         for scraper in self.scrapers:
+            if type not in getattr(scraper.__class__, "SUPPORTED_TYPES", ("movie", "series")):
+                pulados += 1
+                continue
             if selected_sources is not None:
                 source_id = SOURCE_ID_BY_CLASS.get(scraper.__class__)
                 if source_id not in selected_sources:
@@ -872,6 +883,7 @@ class StreamAggregator:
             skip_until = health.get("skip_until")
             if skip_until and agora < skip_until:
                 pulados += 1
+                em_pausa += 1
                 logger.info(
                     f"[{req_id}] [{label}] [{scraper.name}] pulado — circuit breaker "
                     f"aberto (volta em {skip_until - agora:.0f}s)"
@@ -883,13 +895,13 @@ class StreamAggregator:
             logger.warning(
                 f"[{req_id}] Nenhuma fonte selecionada e disponível para esta rodada"
             )
-            return ScrapeOutcome(ran=False, skipped_sources=pulados)
+            return ScrapeOutcome(ran=False, skipped_sources=pulados, cooling_sources=em_pausa)
 
         effective_timeout = min(settings.SCRAPER_TIMEOUT_SECONDS + 2.0, budget)
 
         async def _timed_search(
             scraper: BaseScraper,
-        ) -> tuple[BaseScraper, list[TorrentResult] | Exception, float]:
+        ) -> tuple[BaseScraper, list[TorrentResult] | Exception, float, str | None]:
             set_req_id(req_id)
             scraper.last_error = None
             t0 = time.monotonic()
@@ -899,28 +911,39 @@ class StreamAggregator:
                     timeout=effective_timeout,
                 )
                 elapsed = (time.monotonic() - t0) * 1000
-                return scraper, result, elapsed
+                return scraper, result, elapsed, scraper.last_error
             except TimeoutError:
                 elapsed = (time.monotonic() - t0) * 1000
                 error = TimeoutError(f"Timeout ({elapsed:.0f}ms, budget={budget:.1f}s)")
                 scraper.last_error = str(error)
-                return scraper, error, elapsed
+                return scraper, error, elapsed, scraper.last_error
             except Exception as exc:
                 elapsed = (time.monotonic() - t0) * 1000
                 scraper.last_error = str(exc)
-                return scraper, exc, elapsed
+                return scraper, exc, elapsed, scraper.last_error
 
         resultados = await asyncio.gather(*[_timed_search(scraper) for scraper in scrapers_a_rodar])
 
         todos: list[TorrentResult] = []
         fontes_ok = 0
         fontes_com_falha = 0
-        for scraper, resultado, elapsed_ms in resultados:
+        for scraper, resultado, elapsed_ms, erro in resultados:
             health = self.source_health.setdefault(scraper.name, {})
             health.update(
                 last_elapsed_ms=round(elapsed_ms),
                 last_checked_at=time.time(),
             )
+
+            # A tarefa filha tem seu próprio contexto de erro. O prazo de um
+            # HTTP 429, por outro lado, é compartilhado por toda a origem.
+            until = getattr(scraper, "rate_limited_until", 0.0)
+            if isinstance(until, (int, float)) and until > time.monotonic():
+                fontes_com_falha += 1
+                self._registrar_falha(health, "HTTP 429: limite de requisições", "unavailable")
+                health["skip_until"] = until
+                if isinstance(resultado, list):
+                    todos.extend(resultado)
+                continue
 
             if isinstance(resultado, Exception):
                 fontes_com_falha += 1
@@ -938,12 +961,12 @@ class StreamAggregator:
                 continue
 
             count = len(resultado)
-            if count == 0 and scraper.last_error:
+            if count == 0 and erro:
                 fontes_com_falha += 1
-                self._registrar_falha(health, scraper.last_error, status="unavailable")
+                self._registrar_falha(health, erro, status="unavailable")
                 logger.warning(
                     f"[{req_id}] [{label}] [{scraper.name}] INDISPONÍVEL: "
-                    f"{scraper.last_error} ({elapsed_ms:.0f}ms) "
+                    f"{erro} ({elapsed_ms:.0f}ms) "
                     f"[falhas seguidas: {health['consecutive_failures']}]"
                 )
                 if health.get("skip_until"):
@@ -974,6 +997,7 @@ class StreamAggregator:
             ok_sources=fontes_ok,
             failed_sources=fontes_com_falha,
             skipped_sources=pulados,
+            cooling_sources=em_pausa,
         )
 
     async def _gravar_best_effort(
@@ -1019,7 +1043,12 @@ class StreamAggregator:
         payload = [t.model_dump() for t in resultado.torrents]
 
         if resultado.torrents:
-            if await self._gravar_best_effort(cache_key, payload, None, req_id):
+            ttl = None
+            if (resultado.failed_sources or resultado.cooling_sources) and not any(
+                "pt-br" in t.audio_languages for t in resultado.torrents
+            ):
+                ttl = min(settings.CACHE_TTL, 300)
+            if await self._gravar_best_effort(cache_key, payload, ttl, req_id):
                 logger.info(f"[{req_id}] [CACHE SET] {cache_key} → {len(payload)} torrents")
             return
 

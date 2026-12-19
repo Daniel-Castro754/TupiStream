@@ -10,23 +10,27 @@ router = APIRouter()
 SCRAPER_UI_INFO: dict[str, dict[str, str]] = {
     "ENABLE_APACHE_TORRENT": {
         "emoji": "&#x1F525;",
-        "description": "WordPress BR com foco em dublado e dual audio.",
+        "description": "Dublado e dual áudio. Depende da disponibilidade do domínio Apache.",
     },
     "ENABLE_COMANDO_FILMES": {
         "emoji": "&#x1F3AC;",
-        "description": "Acervo BR em WordPress com parsing semelhante ao Apache Torrent.",
+        "description": "Filmes e séries. A disponibilidade do domínio Comando pode variar.",
     },
     "ENABLE_HDR_TORRENT": {
         "emoji": "&#x1F4FA;",
-        "description": "Implementação pronta, mas os domínios configurados não resolvem DNS.",
+        "description": "Opções em HDR e Dolby Vision quando o domínio está disponível.",
+    },
+    "ENABLE_INDEX_BR": {
+        "emoji": "&#x1F50E;",
+        "description": "Índice brasileiro por IMDb. Somente opções com indicação de áudio PT-BR.",
     },
     "ENABLE_MICOLEAO": {
         "emoji": "&#x1F981;",
-        "description": "Implementação pronta, mas os domínios configurados não resolvem DNS.",
+        "description": "Filmes por ID IMDb. A fonte diferencia Dublado e Dual Áudio.",
     },
     "ENABLE_BRAZUCA": {
         "emoji": "&#x1F310;",
-        "description": "Consome JSON de um addon Stremio existente, com baixo risco de anti-bot.",
+        "description": "Filmes e séries por ID IMDb. A fonte pode limitar consultas temporariamente.",
     },
     "ENABLE_YTS": {
         "emoji": "&#x1F39E;",
@@ -51,7 +55,8 @@ SCRAPER_UI_INFO: dict[str, dict[str, str]] = {
 }
 
 STABILITY_LABELS: dict[str, str] = {
-    "estável": "Estavel",
+    "estável": "Estável",
+    "variável": "Disponibilidade variável",
     "bloqueado_antibot": "Bloqueado por anti-bot",
     "não_confiável_cloud": "Nao confiavel em cloud",
     "dominio_indisponivel": "Dominio indisponivel",
@@ -64,7 +69,8 @@ SOURCE_TYPE_BY_FLAG = {
     "ENABLE_APACHE_TORRENT": "WordPress / HTML",
     "ENABLE_COMANDO_FILMES": "WordPress / HTML",
     "ENABLE_HDR_TORRENT": "WordPress / HTML",
-    "ENABLE_MICOLEAO": "WordPress / HTML",
+    "ENABLE_INDEX_BR": "Torrent Indexer / JSON",
+    "ENABLE_MICOLEAO": "Addon Stremio / JSON",
     "ENABLE_TORRENT_GALAXY": "HTML",
     "ENABLE_1337X": "HTML",
     "ENABLE_RUTRACKER": "HTML / fórum",
@@ -75,7 +81,6 @@ SOURCE_TYPE_BY_FLAG = {
 OPTIONAL_SOURCE_FLAGS = frozenset(
     {
         "ENABLE_HDR_TORRENT",
-        "ENABLE_MICOLEAO",
         "ENABLE_TORRENT_GALAXY",
         "ENABLE_1337X",
         "ENABLE_RUTRACKER",

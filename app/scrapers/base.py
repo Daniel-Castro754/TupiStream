@@ -4,6 +4,7 @@ import ipaddress
 import logging
 import time
 from abc import ABC, abstractmethod
+from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -71,6 +72,8 @@ class BaseScraper(ABC):
     # marcar False — rodar de novo com um título diferente não muda o
     # resultado, então o agregador pode pular esse re-run com segurança.
     USES_TEXT_QUERY: bool = True
+    SUPPORTED_TYPES = ("movie", "series")
+    rate_limited_until: float = 0.0
 
     def __init__(self) -> None:
         self._default_last_error: str | None = None
@@ -103,6 +106,25 @@ class BaseScraper(ABC):
         while len(self._last_errors_by_req_id) > MAX_TRACKED_REQUEST_ERRORS:
             oldest_req_id = next(iter(self._last_errors_by_req_id))
             self._last_errors_by_req_id.pop(oldest_req_id, None)
+
+    def _rate_limited(self, response: httpx.Response | None = None) -> bool:
+        """O limite da origem vale também para chamadas concorrentes e outros títulos."""
+        if response is not None and response.status_code == 429:
+            header = response.headers.get("Retry-After")
+            delay = 300.0
+            if isinstance(header, str):
+                try:
+                    delay = float(int(header)) if header.isdecimal() else (
+                        parsedate_to_datetime(header).timestamp() - time.time()
+                    )
+                except (ValueError, TypeError, OverflowError, OSError):
+                    pass
+            delay = min(7 * 86400, max(1, delay))
+            self.rate_limited_until = max(self.rate_limited_until, time.monotonic() + delay)
+        if self.rate_limited_until > time.monotonic():
+            self.last_error = "HTTP 429: limite de requisições"
+            return True
+        return False
 
     def _log_prefix(self) -> str:
         """Prefixo de log com req_id do contexto atual."""
@@ -302,6 +324,8 @@ class BaseScraper(ABC):
         """
         prefix = self._log_prefix()
         self.last_error = None
+        if self._rate_limited():
+            return None
         tentativas_totais = retries + 1
 
         for tentativa in range(1, tentativas_totais + 1):
@@ -321,7 +345,7 @@ class BaseScraper(ABC):
                     )
                     return None
                 if status == 429:
-                    self.last_error = "HTTP 429: limite de requisições"
+                    self._rate_limited(response)
                     logger.warning(f"{prefix} HTTP 429 Rate Limited ({elapsed:.0f}ms)")
                     return None
 
@@ -421,6 +445,8 @@ class BaseScraper(ABC):
         """
         prefix = self._log_prefix()
         self.last_error = None
+        if self._rate_limited():
+            return None
         current = url
         try:
             for hop in range(MAX_REDIRECTS + 1):
@@ -438,6 +464,9 @@ class BaseScraper(ABC):
                     "GET", current, follow_redirects=False
                 ) as response:
                     status = response.status_code
+                    if status == 429:
+                        self._rate_limited(response)
+                        return None
                     if status in _REDIRECT_STATUSES:
                         if hop >= MAX_REDIRECTS:
                             self.last_error = f"mais de {MAX_REDIRECTS} redirects"

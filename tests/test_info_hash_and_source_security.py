@@ -67,7 +67,7 @@ class TestAffectedScrapers:
             f'<a href="magnet:?xt=urn:btih:{base32_hash}&dn=Serie">Magnet</a>',
             "html.parser",
         )
-        magnet = ComandoFilmesScraper()._extrair_magnet(soup)
+        magnet = ComandoFilmesScraper()._magnet_links(soup)[0]["href"]
         assert info_hash_from_magnet(magnet) == raw_bytes.hex()
 
     def test_brazuca_skips_malformed_upstream_hash(self):

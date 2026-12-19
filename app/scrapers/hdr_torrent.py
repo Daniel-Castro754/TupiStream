@@ -1,18 +1,17 @@
-import asyncio
 import logging
 import re
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
 from bs4 import BeautifulSoup
 
 from app.models.torrent import TorrentResult
-from app.scrapers.base import BaseScraper
-from app.scrapers.relevance import build_series_queries, is_relevant_release, matches_episode
+from app.scrapers.relevance import build_series_queries
+from app.scrapers.wordpress import WordPressScraper
 
 logger = logging.getLogger(__name__)
 
 
-class HDRTorrentScraper(BaseScraper):
+class HDRTorrentScraper(WordPressScraper):
     """Scraper para o site HDR Torrent — foco em conteúdo 4K/HDR"""
 
     name = "HDR Torrent"
@@ -22,12 +21,6 @@ class HDRTorrentScraper(BaseScraper):
         "https://www.hdrtorrent.net",
         "https://hdrtorrent.com",
     ]
-
-    # Mesmo padrão de profundidade/concorrência do Apache Torrent e Comando
-    # Filmes — processa mais candidatos em paralelo em vez de poucos em
-    # sequência.
-    MAX_DETAIL_PAGES = 10
-    MAX_CONCURRENT_DETAIL_FETCHES = 5
 
     async def search(
         self,
@@ -87,85 +80,7 @@ class HDRTorrentScraper(BaseScraper):
         if not links_posts:
             return resultados
 
-        # Processa em paralelo (limitado por semáforo) em vez de sequencial.
-        candidatos = links_posts[: self.MAX_DETAIL_PAGES]
-        semaforo = asyncio.Semaphore(self.MAX_CONCURRENT_DETAIL_FETCHES)
-
-        async def _extrair_com_limite(link: str) -> TorrentResult | None:
-            async with semaforo:
-                try:
-                    return await self._extrair_torrent(link)
-                except Exception as e:
-                    logger.error(f"[{self.name}] Erro ao processar {link}: {e}")
-                    return None
-
-        torrents_brutos = await asyncio.gather(*[_extrair_com_limite(link) for link in candidatos])
-
-        # Antes esse scraper não filtrava relevância nenhuma — qualquer link
-        # que batesse nos seletores genéricos (inclusive posts recentes na
-        # barra lateral, sem relação com a busca) virava resultado.
-        rejeitados = 0
-        for link_post, torrent in zip(candidatos, torrents_brutos, strict=True):
-            if not torrent:
-                continue
-            if not is_relevant_release(query, torrent.title, link_post):
-                rejeitados += 1
-                logger.warning(
-                    f"[{self.name}] Descartado por baixa relevância: "
-                    f"query='{query}' resultado='{torrent.title}'"
-                )
-                continue
-            if not matches_episode(torrent.title, season, episode):
-                rejeitados += 1
-                logger.warning(
-                    f"[{self.name}] Descartado por temporada/episódio diferente: "
-                    f"pedido=S{season}E{episode} resultado='{torrent.title}'"
-                )
-                continue
-            resultados.append(torrent)
-
-        if rejeitados:
-            logger.debug(f"[{self.name}] '{query}': {rejeitados} descartados")
-        return resultados
-
-    async def _extrair_torrent(self, url_post: str) -> TorrentResult | None:
-        """Acessa a página do torrent e extrai o magnet link"""
-        response = await self._get(url_post)
-        if not response:
-            return None
-
-        soup = BeautifulSoup(response.text, "html.parser")
-
-        # Busca magnet link na página
-        magnet_tag = soup.find("a", href=re.compile(r"^magnet:", re.IGNORECASE))
-        if not magnet_tag:
-            return None
-
-        magnet: str = magnet_tag["href"]
-
-        # Extrai info_hash do magnet
-        match = re.search(r"urn:btih:([a-fA-F0-9]+)", magnet)
-        if not match:
-            return None
-        info_hash = match.group(1).lower()
-
-        # Título da página
-        titulo_tag = soup.find("h1") or soup.find("title")
-        titulo = titulo_tag.get_text(strip=True) if titulo_tag else unquote(url_post.split("/")[-2])
-
-        # Detecta qualidade (foco especial em HDR/DolbyVision)
-        quality = self._detectar_qualidade(titulo)
-        size = self._extrair_tamanho(soup)
-
-        return TorrentResult(
-            title=titulo,
-            info_hash=info_hash,
-            magnet=magnet,
-            quality=quality,
-            source=self.name,
-            size=size,
-            seeders=None,
-        )
+        return await self._buscar_posts(links_posts, query, season, episode)
 
     def _detectar_qualidade(self, titulo: str) -> str:
         """Detecta a qualidade pelo título — foco especial em 4K/HDR"""
@@ -194,9 +109,3 @@ class HDRTorrentScraper(BaseScraper):
         if "480P" in titulo_upper:
             return "480p"
         return "Desconhecida"
-
-    def _extrair_tamanho(self, soup: BeautifulSoup) -> str | None:
-        """Tenta extrair o tamanho do arquivo da página"""
-        texto = soup.get_text()
-        match = re.search(r"(\d+[.,]?\d*\s*(?:GB|MB|TB))", texto, re.IGNORECASE)
-        return match.group(1).strip() if match else None

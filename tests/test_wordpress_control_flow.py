@@ -54,15 +54,15 @@ class TestBuscarQueryFluxosDeControle:
             if url_post == links[1]:
                 raise ValueError("erro ao parsear a página")
             h = "a" * 39 + str(links.index(url_post))
-            return TorrentResult(
+            return [TorrentResult(
                 title="Filme Teste 2026 1080p Dublado",
                 info_hash=h, magnet=f"magnet:?xt=urn:btih:{h}",
                 quality="1080p", dubbed=True, source=scraper_cls.name,
-            )
+            )]
 
         with patch.object(scraper, "_get_with_fallback", AsyncMock(return_value=response)):
             with patch.object(
-                scraper, "_extrair_torrent", AsyncMock(side_effect=extrair_com_falha_no_segundo)
+                scraper, "_extrair_torrents", AsyncMock(side_effect=extrair_com_falha_no_segundo)
             ):
                 resultados = await scraper.search("Filme Teste", "tt0000000", "movie")
 

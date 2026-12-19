@@ -87,25 +87,27 @@ class TestExtracaoDeMagnet:
     def test_encontra_magnet_direto(self, scraper_cls):
         s = scraper_cls()
         soup = _soup('<a href="magnet:?xt=urn:btih:abc123">baixar</a>')
-        assert s._extrair_magnet(soup) == "magnet:?xt=urn:btih:abc123"
+        assert s._magnet_links(soup)[0]["href"] == "magnet:?xt=urn:btih:abc123"
 
     def test_ignora_torrent_sem_magnet(self, scraper_cls):
         s = scraper_cls()
         soup = _soup('<a href="/download/filme.torrent">baixar .torrent</a>')
-        assert s._extrair_magnet(soup) is None
+        assert s._magnet_links(soup) == []
 
     def test_sem_link_nenhum_retorna_none(self, scraper_cls):
         s = scraper_cls()
         soup = _soup("<div>nada aqui</div>")
-        assert s._extrair_magnet(soup) is None
+        assert s._magnet_links(soup) == []
 
-    def test_pega_o_primeiro_magnet_quando_ha_varios(self, scraper_cls):
+    def test_preserva_todas_as_variantes(self, scraper_cls):
         s = scraper_cls()
         soup = _soup(
             '<a href="magnet:?xt=urn:btih:primeiro">1</a>'
             '<a href="magnet:?xt=urn:btih:segundo">2</a>'
         )
-        assert s._extrair_magnet(soup) == "magnet:?xt=urn:btih:primeiro"
+        assert [a["href"] for a in s._magnet_links(soup)] == [
+            "magnet:?xt=urn:btih:primeiro", "magnet:?xt=urn:btih:segundo"
+        ]
 
 
 @pytest.mark.parametrize("scraper_cls", SCRAPER_CLASSES)
@@ -136,9 +138,9 @@ class TestExtrairTorrentPaginaCompleta:
 
         import unittest.mock as um
         with um.patch.object(s, "_get", AsyncMock(return_value=response)):
-            torrent = await s._extrair_torrent("https://site.com/filme-teste/")
+            torrents = await s._extrair_torrents("https://site.com/filme-teste/")
 
-        assert torrent is not None
+        [torrent] = torrents
         assert torrent.title == "Filme Teste 2026 1080p Dublado"
         assert torrent.info_hash == info_hash
         assert torrent.quality == "1080p"
@@ -154,9 +156,9 @@ class TestExtrairTorrentPaginaCompleta:
 
         import unittest.mock as um
         with um.patch.object(s, "_get", AsyncMock(return_value=response)):
-            torrent = await s._extrair_torrent("https://site.com/filme/")
+            torrents = await s._extrair_torrents("https://site.com/filme/")
 
-        assert torrent is None
+        assert torrents == []
         await s.close()
 
     @pytest.mark.asyncio
@@ -164,9 +166,9 @@ class TestExtrairTorrentPaginaCompleta:
         s = scraper_cls()
         import unittest.mock as um
         with um.patch.object(s, "_get", AsyncMock(return_value=None)):
-            torrent = await s._extrair_torrent("https://site.com/filme/")
+            torrents = await s._extrair_torrents("https://site.com/filme/")
 
-        assert torrent is None
+        assert torrents == []
         await s.close()
 
     @pytest.mark.asyncio
@@ -180,8 +182,8 @@ class TestExtrairTorrentPaginaCompleta:
 
         import unittest.mock as um
         with um.patch.object(s, "_get", AsyncMock(return_value=response)):
-            torrent = await s._extrair_torrent("https://site.com/meu-filme-incrivel/pagina")
+            torrents = await s._extrair_torrents("https://site.com/meu-filme-incrivel/pagina")
 
-        assert torrent is not None
+        [torrent] = torrents
         assert torrent.title == "meu-filme-incrivel"
         await s.close()

@@ -58,6 +58,7 @@ class ArchiveOrgScraper(BaseScraper):
     não substituto das demais.
     """
 
+    SUPPORTED_TYPES = ("movie",)
     name = "Internet Archive"
     base_url = "https://archive.org"
     stability = "estável"

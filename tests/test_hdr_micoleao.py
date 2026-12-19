@@ -4,7 +4,7 @@ from urllib.parse import quote
 import pytest
 
 from app.scrapers.hdr_torrent import HDRTorrentScraper
-from app.scrapers.micoleao import MicoLeaoScraper
+from app.scrapers.comando_filmes import ComandoFilmesScraper
 
 
 def _wordpress_html(entries: list[tuple[str, str]]) -> str:
@@ -28,7 +28,7 @@ class _CasoDeTeste:
     "scraper_cls,dominio",
     [
         (HDRTorrentScraper, "https://www.hdrtorrent.net"),
-        (MicoLeaoScraper, "https://www.micoleaodublado.net"),
+        (ComandoFilmesScraper, ComandoFilmesScraper.base_url),
     ],
 )
 class TestFiltroDeRelevancia:
@@ -53,13 +53,13 @@ class TestFiltroDeRelevancia:
             from app.models.torrent import TorrentResult
             titulo = "Interestelar 1080p Dublado" if "interestelar" in url_post else "Anne Frank, Minha Melhor Amiga"
             h = str(abs(hash(url_post)))[:40].ljust(40, "0")
-            return TorrentResult(
+            return [TorrentResult(
                 title=titulo, info_hash=h, magnet=f"magnet:?xt=urn:btih:{h}",
                 quality="1080p", dubbed=True, source=scraper_cls.name,
-            )
+            )]
 
         with patch.object(scraper, "_get_with_fallback", AsyncMock(return_value=response)):
-            with patch.object(scraper, "_extrair_torrent", AsyncMock(side_effect=fake_extrair)):
+            with patch.object(scraper, "_extrair_torrents", AsyncMock(side_effect=fake_extrair)):
                 resultados = await scraper.search("Interestelar", "tt0816692", "movie")
 
         assert len(resultados) == 1
@@ -105,7 +105,7 @@ class TestFiltroDeRelevancia:
 
 @pytest.mark.parametrize(
     "scraper_cls",
-    [HDRTorrentScraper, MicoLeaoScraper],
+    [HDRTorrentScraper, ComandoFilmesScraper],
 )
 class TestExtrairTorrentPaginaCompleta:
     """_extrair_torrent nunca tinha teste direto — só era exercitado via mock
@@ -125,9 +125,9 @@ class TestExtrairTorrentPaginaCompleta:
         """
 
         with patch.object(scraper, "_get", AsyncMock(return_value=response)):
-            torrent = await scraper._extrair_torrent("https://site.com/filme/")
+            torrents = await scraper._extrair_torrents("https://site.com/filme/")
 
-        assert torrent is not None
+        [torrent] = torrents
         assert torrent.info_hash == info_hash
         assert torrent.quality == "1080p"
         assert torrent.dubbed is True
@@ -141,9 +141,9 @@ class TestExtrairTorrentPaginaCompleta:
         response.text = "<html><body><h1>Sem magnet aqui</h1></body></html>"
 
         with patch.object(scraper, "_get", AsyncMock(return_value=response)):
-            torrent = await scraper._extrair_torrent("https://site.com/filme/")
+            torrents = await scraper._extrair_torrents("https://site.com/filme/")
 
-        assert torrent is None
+        assert torrents == []
         await scraper.close()
 
 

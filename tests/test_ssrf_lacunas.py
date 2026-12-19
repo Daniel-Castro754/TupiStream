@@ -46,7 +46,7 @@ class TestScrapersDesativadosAgoraValidam:
     async def test_micoleao_recusa_destino_de_fora(self, payload):
         s = MicoLeaoScraper()
         try:
-            assert s._resolver_link(payload, "https://www.micoleaodublado.net/?s=x") is None
+            assert s._resolver_link(payload, s.base_url) is None
         finally:
             await s.close()
 
@@ -117,13 +117,13 @@ class TestRedirectNaoContaminaOSingleton:
 
     @pytest.mark.asyncio
     async def test_redirect_entre_mirrors_declarados_e_adotado(self):
-        s = MicoLeaoScraper()
+        s = HDRTorrentScraper()
         declarados = s._hosts_permitidos()
         assert len(declarados) >= 2, "o teste precisa de mais de um mirror declarado"
         outro = sorted(declarados)[0]
         try:
             s.client.get = AsyncMock(return_value=_resposta(f"https://{outro}/p"))
-            await s._get_with_fallback(["https://www.micoleaodublado.net/p"])
+            await s._get_with_fallback([f"{s.base_url}/p"])
             assert s.base_url == f"https://{outro}"
         finally:
             await s.close()

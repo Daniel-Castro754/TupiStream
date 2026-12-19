@@ -195,11 +195,12 @@ class TestSelectedRoutes:
 class TestConfigureSourcePicker:
     def test_renderiza_toggle_para_todas_as_fontes(self):
         html = _build_config_html()
-        assert html.count('class="source-toggle"') == 10
+        assert html.count('class="source-toggle"') == 11
         for source_id in (
             "apache",
             "comando",
             "hdr",
+            "indexbr",
             "micoleao",
             "brazuca",
             "yts",
@@ -218,7 +219,7 @@ class TestConfigureSourcePicker:
         assert " disabled" not in hdr_card
 
     @pytest.mark.parametrize(
-        "source_id", ["hdr", "micoleao", "torrentgalaxy", "1337x", "rutracker"]
+        "source_id", ["hdr", "torrentgalaxy", "1337x", "rutracker"]
     )
     def test_fontes_instaveis_ficam_desmarcadas_por_padrao(self, source_id):
         html = _build_config_html()
@@ -229,7 +230,7 @@ class TestConfigureSourcePicker:
         assert " disabled" not in source_card
 
     @pytest.mark.parametrize(
-        "source_id", ["apache", "comando", "brazuca", "yts", "archive"]
+        "source_id", ["apache", "comando", "indexbr", "micoleao", "brazuca", "yts", "archive"]
     )
     def test_fontes_principais_vem_marcadas_por_padrao(self, source_id):
         html = _build_config_html()
@@ -258,6 +259,7 @@ class TestConfigureSourcePicker:
             "ENABLE_APACHE_TORRENT",
             "ENABLE_COMANDO_FILMES",
             "ENABLE_HDR_TORRENT",
+            "ENABLE_INDEX_BR",
             "ENABLE_MICOLEAO",
             "ENABLE_BRAZUCA",
             "ENABLE_YTS",

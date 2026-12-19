@@ -76,6 +76,7 @@ class Settings(BaseSettings):
     # Fontes verificadas / úteis (ativas por padrão)
     ENABLE_APACHE_TORRENT: bool = True
     ENABLE_COMANDO_FILMES: bool = True
+    ENABLE_INDEX_BR: bool = True
     ENABLE_BRAZUCA: bool = True
     ENABLE_YTS: bool = True
     ENABLE_ARCHIVE_ORG: bool = True

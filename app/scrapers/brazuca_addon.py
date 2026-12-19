@@ -3,7 +3,7 @@ import logging
 import re
 
 from app.audio import release_audio
-from app.info_hash import normalize_info_hash
+from app.info_hash import info_hash_from_magnet, normalize_info_hash
 from app.media_tags import release_tags
 from app.models.config import settings
 from app.models.torrent import TorrentResult
@@ -12,11 +12,12 @@ from app.scrapers.base import BaseScraper
 logger = logging.getLogger(__name__)
 
 
-class BrazucaAddonScraper(BaseScraper):
-    """Scraper que consome o addon Brazuca Torrents via API Stremio"""
+class BrazilianAddonScraper(BaseScraper):
+    """Adaptador de streams de torrents publicados por addons brasileiros."""
 
-    name = "Brazuca Torrents"
-    base_url = "https://94c8cb9f702d-brazuca-torrents.baby-beamup.club"
+    SUPPORTED_TYPES = ("movie", "series")
+    TIMEOUT_SECONDS = 4.0
+    stability = "variável"
     # Busca só por imdb_id (+ season/episode) — o texto de `query` nunca é usado.
     USES_TEXT_QUERY = False
 
@@ -28,31 +29,20 @@ class BrazucaAddonScraper(BaseScraper):
         season: int | None = None,
         episode: int | None = None,
     ) -> list[TorrentResult]:
-        """Busca streams no addon Brazuca Torrents via API JSON.
-
-        Esse scraper é um proxy para outro addon Stremio — para séries,
-        o addon de origem espera o id no formato imdb:season:episode para
-        retornar os streams do episódio certo. Usando só o imdb_id puro,
-        a origem não sabe qual episódio foi pedido.
-        """
         resultados: list[TorrentResult] = []
+        if type not in self.SUPPORTED_TYPES:
+            return resultados
 
         stremio_id = imdb_id
         if type == "series" and season is not None and episode is not None:
             stremio_id = f"{imdb_id}:{season}:{episode}"
 
-        # Consome a API do addon Stremio diretamente (não faz web scraping)
         url = f"{self.base_url}/stream/{type}/{stremio_id}.json"
-        # A origem é apenas um proxy JSON. Repetir uma chamada travada consome
-        # quase todo o budget do Stremio sem aumentar a chance de resultado.
-        # Falha em até 4s e deixa as demais fontes concluírem normalmente.
+        timeout = min(self.TIMEOUT_SECONDS, settings.SCRAPER_TIMEOUT_SECONDS)
         try:
-            response = await asyncio.wait_for(
-                self._get(url, retries=0),
-                timeout=min(4.0, settings.SCRAPER_TIMEOUT_SECONDS),
-            )
+            response = await asyncio.wait_for(self._get(url, retries=0), timeout=timeout)
         except TimeoutError:
-            self.last_error = "timeout do addon de origem após 4s"
+            self.last_error = f"timeout do addon de origem após {timeout:g}s"
             logger.warning(f"[{self.name}] {self.last_error}")
             return resultados
         if not response:
@@ -61,10 +51,11 @@ class BrazucaAddonScraper(BaseScraper):
         try:
             data = response.json()
         except Exception as e:
-            logger.error(f"[{self.name}] Erro ao parsear JSON de {url}: {e}")
+            self.last_error = "JSON inválido na origem"
+            logger.warning(f"[{self.name}] {self.last_error}: {e}")
             return resultados
 
-        streams = data.get("streams", [])
+        streams = data.get("streams") if isinstance(data, dict) else None
         if not isinstance(streams, list):
             self.last_error = "campo streams nao e uma lista"
             return resultados
@@ -74,6 +65,12 @@ class BrazucaAddonScraper(BaseScraper):
         streams = streams[: settings.MAX_UPSTREAM_STREAMS]
 
         for stream in streams:
+            if not isinstance(stream, dict):
+                continue
+            if stream.get("type") and stream["type"] != type:
+                continue
+            if stream.get("metaId") and stream["metaId"] not in (imdb_id, stremio_id):
+                continue
             try:
                 torrent = self._parsear_stream(stream)
                 if torrent:
@@ -86,29 +83,23 @@ class BrazucaAddonScraper(BaseScraper):
         return resultados
 
     def _parsear_stream(self, stream: dict) -> TorrentResult | None:
-        """Converte um objeto stream do Stremio em TorrentResult.
-
-        Streams sem `infoHash` (só com `url` direta) são recusados aqui.
-
-        O ramo anterior alegava, em comentário, "gera um hash fictício baseado
-        na URL para deduplicação" — mas o que o código fazia era atribuir
-        info_hash = "". E _deduplicate descarta todo resultado com hash vazio
-        (`if not info_hash: continue`). Ou seja: o TorrentResult era montado
-        para ser jogado fora poucas linhas depois, com magnet="" e sem
-        nenhuma chance de ser elegível a Real-Debrid.
-
-        Recusar de imediato tem o mesmo efeito observável e deixa o custo e a
-        intenção explícitos. Suportar url direta de verdade exigiria um campo
-        próprio no modelo e validação de destino — mudança de escopo maior.
-        """
-        info_hash = normalize_info_hash(stream.get("infoHash"))
+        """Só aceita torrents com BTIH válido. Nunca abre uma URL da resposta."""
+        info_hash = normalize_info_hash(stream.get("infoHash") or stream.get("info_hash"))
+        if info_hash is None:
+            info_hash = info_hash_from_magnet(stream.get("url")) or info_hash_from_magnet(
+                stream.get("externalUrl")
+            )
         if info_hash is None:
             return None
 
         magnet = f"magnet:?xt=urn:btih:{info_hash}"
 
         # Extrai título do stream
-        titulo = stream.get("title") or stream.get("description") or stream.get("name") or "Sem título"
+        titulo = next(
+            (v[:500] for key in ("title", "description", "name")
+             if isinstance(v := stream.get(key), str) and v.strip()),
+            "Sem título",
+        )
         hints = stream.get("behaviorHints")
         filename = hints.get("filename") if isinstance(hints, dict) else None
         metadata = " | ".join(
@@ -128,9 +119,10 @@ class BrazucaAddonScraper(BaseScraper):
             and file_idx_raw >= 0
             else None
         )
+        raw_sources = stream.get("sources")
         sources = [
             source
-            for source in stream.get("sources", [])[:30]
+            for source in (raw_sources[:30] if isinstance(raw_sources, list) else [])
             if isinstance(source, str)
             and source.startswith(("tracker:", "dht:"))
         ]
@@ -168,3 +160,8 @@ class BrazucaAddonScraper(BaseScraper):
         """Tenta extrair o tamanho do arquivo a partir do texto do título"""
         match = re.search(r"(\d+[.,]?\d*\s*(?:GB|MB|TB))", titulo, re.IGNORECASE)
         return match.group(1).strip() if match else None
+
+
+class BrazucaAddonScraper(BrazilianAddonScraper):
+    name = "Brazuca Torrents"
+    base_url = "https://94c8cb9f702d-brazuca-torrents.baby-beamup.club"

@@ -46,12 +46,12 @@ class TestProfundidadeApacheTorrent:
 
         tracker = {"atual": 0, "max": 0}
 
-        async def _side_effect(link: str) -> TorrentResult:
-            return await _tracked_extrair_torrent(link, tracker)
+        async def _side_effect(link: str) -> list[TorrentResult]:
+            return [await _tracked_extrair_torrent(link, tracker)]
 
         with patch.object(scraper, "_get_with_fallback", AsyncMock(return_value=response)):
             with patch.object(
-                scraper, "_extrair_torrent", AsyncMock(side_effect=_side_effect),
+                scraper, "_extrair_torrents", AsyncMock(side_effect=_side_effect),
             ):
                 resultados = await scraper.search("Filme Teste", "tt0000000", "movie")
 
@@ -75,12 +75,12 @@ class TestProfundidadeComandoFilmes:
 
         tracker = {"atual": 0, "max": 0}
 
-        async def _side_effect(link: str) -> TorrentResult:
-            return await _tracked_extrair_torrent(link, tracker)
+        async def _side_effect(link: str) -> list[TorrentResult]:
+            return [await _tracked_extrair_torrent(link, tracker)]
 
         with patch.object(scraper, "_get_with_fallback", AsyncMock(return_value=response)):
             with patch.object(
-                scraper, "_extrair_torrent", AsyncMock(side_effect=_side_effect),
+                scraper, "_extrair_torrents", AsyncMock(side_effect=_side_effect),
             ):
                 resultados = await scraper.search("Filme Teste", "tt0000000", "movie")
 

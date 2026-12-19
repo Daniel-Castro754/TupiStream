@@ -1,19 +1,16 @@
-import asyncio
 import logging
-import re
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
 from bs4 import BeautifulSoup
 
-from app.info_hash import info_hash_from_magnet
 from app.models.torrent import TorrentResult
-from app.scrapers.base import BaseScraper
-from app.scrapers.relevance import build_series_queries, is_relevant_release, matches_episode
+from app.scrapers.relevance import build_series_queries
+from app.scrapers.wordpress import WordPressScraper
 
 logger = logging.getLogger(__name__)
 
 
-class ComandoFilmesScraper(BaseScraper):
+class ComandoFilmesScraper(WordPressScraper):
     """Scraper para o site Comando Filmes (WordPress)"""
 
     name = "Comando Filmes"
@@ -28,13 +25,6 @@ class ComandoFilmesScraper(BaseScraper):
     # ``?s=...`` para a home canônica, descartando a consulta. Mantê-los aqui
     # gastava budget parseando a homepage e ampliava a allowlist com domínios
     # expirando/recompráveis sem oferecer fallback real.
-
-    # Quantas páginas de detalhe (post individual) processar por busca.
-    # Antes era 5 processadas em sequência; agora processamos em paralelo
-    # (com limite de concorrência) então dá pra olhar mais sem multiplicar
-    # o tempo de resposta.
-    MAX_DETAIL_PAGES = 10
-    MAX_CONCURRENT_DETAIL_FETCHES = 5
 
     async def search(
         self,
@@ -86,45 +76,7 @@ class ComandoFilmesScraper(BaseScraper):
             )
             return resultados
 
-        # Processa as páginas de detalhe em paralelo (limitado por semáforo)
-        # em vez de sequencial — permite olhar mais candidatos sem
-        # multiplicar o tempo de resposta do scraper.
-        candidatos = links_posts[: self.MAX_DETAIL_PAGES]
-        semaforo = asyncio.Semaphore(self.MAX_CONCURRENT_DETAIL_FETCHES)
-
-        async def _extrair_com_limite(link: str) -> TorrentResult | None:
-            async with semaforo:
-                try:
-                    return await self._extrair_torrent(link)
-                except Exception as e:
-                    logger.error(f"[{self.name}] Erro ao processar {link}: {e}")
-                    return None
-
-        torrents_brutos = await asyncio.gather(*[_extrair_com_limite(link) for link in candidatos])
-
-        rejeitados = 0
-        for link_post, torrent in zip(candidatos, torrents_brutos, strict=True):
-            if not torrent:
-                continue
-            if not is_relevant_release(query, torrent.title, link_post):
-                rejeitados += 1
-                logger.warning(
-                    f"[{self.name}] Descartado por baixa relevância: "
-                    f"query='{query}' resultado='{torrent.title}'"
-                )
-                continue
-            if not matches_episode(torrent.title, season, episode):
-                rejeitados += 1
-                logger.warning(
-                    f"[{self.name}] Descartado por temporada/episódio diferente: "
-                    f"pedido=S{season}E{episode} resultado='{torrent.title}'"
-                )
-                continue
-            resultados.append(torrent)
-
-        if rejeitados:
-            logger.debug(f"[{self.name}] '{query}': {rejeitados} descartados")
-        return resultados
+        return await self._buscar_posts(links_posts, query, season, episode)
 
     def _extrair_links_posts(self, soup: BeautifulSoup, url_da_pagina: str) -> list[str]:
         """Tenta múltiplos seletores WordPress em fallback"""
@@ -199,82 +151,3 @@ class ComandoFilmesScraper(BaseScraper):
             if link:
                 return link
         return None
-
-    async def _extrair_torrent(self, url_post: str) -> TorrentResult | None:
-        """Acessa a página do torrent e extrai o magnet link"""
-        response = await self._get(url_post)
-        if not response:
-            return None
-
-        soup = BeautifulSoup(response.text, "html.parser")
-
-        # Busca magnet link em fallback
-        magnet = self._extrair_magnet(soup)
-        if not magnet:
-            return None
-
-        # Live series pages use lowercase 32-char Base32 BTIH. The old
-        # ``[a-fA-F0-9]+`` regex could accept only a one-character prefix as a
-        # bogus hash. Parse the complete xt parameter and canonicalize it.
-        info_hash = info_hash_from_magnet(magnet)
-        if info_hash is None:
-            self.last_error = "magnet com BTIH invalido"
-            return None
-
-        # O layout atual usa um <h1> vazio no logo antes do título real.
-        # `find("h1")` pegava esse elemento e todos os resultados saíam com
-        # título vazio, sendo descartados pelo filtro de relevância.
-        titulo_tag = (
-            soup.select_one("h1.title, h1.entry-title, h1.post-title")
-            or soup.find("h1")
-            or soup.find("title")
-        )
-        titulo = titulo_tag.get_text(strip=True) if titulo_tag else ""
-        if not titulo:
-            titulo = unquote(url_post.split("/")[-2])
-
-        return TorrentResult(
-            title=titulo,
-            info_hash=info_hash,
-            magnet=magnet,
-            quality=self._detectar_qualidade(titulo),
-            source=self.name,
-            size=self._extrair_tamanho(soup),
-            seeders=None,
-        )
-
-    def _extrair_magnet(self, soup: BeautifulSoup) -> str | None:
-        """Busca magnet link na página com fallbacks"""
-        tag = soup.find("a", href=lambda h: h and h.startswith("magnet:"))
-        if tag:
-            return tag["href"]
-
-        tags = soup.select("a[href^='magnet:']")
-        if tags:
-            return tags[0]["href"]
-
-        # Fallback: link .torrent (loga mas ignora por ora)
-        torrent_tag = soup.find("a", href=lambda h: h and ".torrent" in str(h))
-        if torrent_tag:
-            logger.debug(f"[{self.name}] Encontrou .torrent mas sem magnet: {torrent_tag['href']}")
-
-        return None
-
-    def _detectar_qualidade(self, titulo: str) -> str:
-        """Detecta a qualidade pelo título"""
-        titulo_upper = titulo.upper()
-        if "4K" in titulo_upper or "2160P" in titulo_upper:
-            return "4K"
-        if "1080P" in titulo_upper:
-            return "1080p"
-        if "720P" in titulo_upper:
-            return "720p"
-        if "480P" in titulo_upper:
-            return "480p"
-        return "Desconhecida"
-
-    def _extrair_tamanho(self, soup: BeautifulSoup) -> str | None:
-        """Tenta extrair o tamanho do arquivo da página"""
-        texto = soup.get_text()
-        match = re.search(r"(\d+[.,]?\d*\s*(?:GB|MB|TB))", texto, re.IGNORECASE)
-        return match.group(1).strip() if match else None
