@@ -152,6 +152,7 @@ ALL_SOURCE_IDS = frozenset(SOURCE_FLAG_BY_ID)
 DIRECT_SOURCE_IDS = frozenset(SOURCE_ID_BY_FLAG[flag] for flag, _ in DIRECT_REGISTRY)
 TORRENT_SOURCE_IDS = ALL_SOURCE_IDS - DIRECT_SOURCE_IDS
 MAX_DIRECT_STREAMS = 5
+DIRECT_DEADLINE_MARGIN_SECONDS = 0.3
 DIRECT_CACHE_VERSION = "v1"
 
 
@@ -738,6 +739,44 @@ class StreamAggregator:
           - sem token, o retorno é sempre P2P
         """
         t_start = time.monotonic()
+        # As fontes diretas rodam em paralelo com a busca de torrents. Se
+        # qualquer coisa falhar depois, a tarefa é cancelada: não fica órfã
+        # gastando cota de API sem ninguém para aguardá-la.
+        direct_task: asyncio.Task[list[StreamResult]] | None = None
+        if selected_sources and selected_sources & DIRECT_SOURCE_IDS:
+            direct_task = asyncio.create_task(
+                self._direct_streams(imdb_id, type, req_id, t_start, selected_sources)
+            )
+        try:
+            return await self._get_streams_core(
+                imdb_id, type, req_id, stremio_id, rd_token, rd_config_id,
+                include_p2p, request_base_url, season, episode, selected_sources,
+                preferred_audio, t_start=t_start, direct_task=direct_task,
+            )
+        except BaseException:
+            if direct_task is not None and not direct_task.done():
+                direct_task.cancel()
+            raise
+
+    async def _get_streams_core(
+        self,
+        imdb_id: str,
+        type: str,
+        req_id: str,
+        stremio_id: str | None = None,
+        rd_token: str | None = None,
+        rd_config_id: str | None = None,
+        include_p2p: bool = False,
+        request_base_url: str | None = None,
+        season: int | None = None,
+        episode: int | None = None,
+        selected_sources: frozenset[str] | None = None,
+        preferred_audio: AudioPreference = DEFAULT_AUDIO,
+        t_start: float | None = None,
+        direct_task: asyncio.Task[list[StreamResult]] | None = None,
+    ) -> list[StreamResult]:
+        """Corpo de get_streams; ver a docstring dele."""
+        assert t_start is not None
         logger.info(
             f"[{req_id}] Início: {type}/{imdb_id} "
             f"(season={season}, episode={episode}, budget={settings.REQUEST_BUDGET_SECONDS}s)"
@@ -755,36 +794,25 @@ class StreamAggregator:
             source_key = ",".join(ordered_source_ids(torrent_selected)) or "none"
             cache_key = f"{cache_key}:sources={source_key}"
 
-        direct_task: asyncio.Task[list[StreamResult]] | None = None
-        if selected_sources and selected_sources & DIRECT_SOURCE_IDS:
-            direct_task = asyncio.create_task(
-                self._direct_streams(imdb_id, type, req_id, t_start, selected_sources)
+        if torrent_selected is not None and not torrent_selected:
+            torrent_results: list[TorrentResult] | None = []
+        else:
+            torrent_results = await self._get_cached_torrents(cache_key, req_id)
+
+        if torrent_results is None:
+            torrent_results = await self._singleflight(
+                cache_key,
+                lambda: self._search_and_cache(
+                    cache_key=cache_key,
+                    imdb_id=imdb_id,
+                    type=type,
+                    req_id=req_id,
+                    t_start=t_start,
+                    season=season,
+                    episode=episode,
+                    selected_sources=torrent_selected,
+                ),
             )
-
-        try:
-            if torrent_selected is not None and not torrent_selected:
-                torrent_results: list[TorrentResult] | None = []
-            else:
-                torrent_results = await self._get_cached_torrents(cache_key, req_id)
-
-            if torrent_results is None:
-                torrent_results = await self._singleflight(
-                    cache_key,
-                    lambda: self._search_and_cache(
-                        cache_key=cache_key,
-                        imdb_id=imdb_id,
-                        type=type,
-                        req_id=req_id,
-                        t_start=t_start,
-                        season=season,
-                        episode=episode,
-                        selected_sources=torrent_selected,
-                    ),
-                )
-        except BaseException:
-            if direct_task is not None:
-                direct_task.cancel()
-            raise
 
         # Ordena os torrents uma vez. No modo híbrido, cada torrent elegível
         # pode gerar duas opções: uma via RD e outra via P2P.
@@ -887,8 +915,16 @@ class StreamAggregator:
         # Vídeo direto vem depois: nunca toma o lugar de um stream P2P/RD.
         direct_count = 0
         if direct_task is not None:
+            # Prazo: o que resta do orçamento. Uma fonte direta lenta nunca
+            # segura os torrents que já estão prontos.
+            prazo = max(0.05, self._budget_para_scrapers(t_start))
             try:
-                direct_streams = await direct_task
+                direct_streams = await asyncio.wait_for(direct_task, timeout=prazo)
+            except TimeoutError:
+                logger.warning(
+                    f"[{req_id}] [DIRECT] prazo de {prazo:.1f}s esgotado — seguindo só com torrents"
+                )
+                direct_streams = []
             except Exception as exc:
                 logger.warning(f"[{req_id}] [DIRECT] falhou: {exc}")
                 direct_streams = []
@@ -914,8 +950,9 @@ class StreamAggregator:
             cached = await cache.get(key)
         except Exception:
             cached = None
-        if isinstance(cached, int):
-            return cached
+        year_cached = cached.get("year") if isinstance(cached, dict) else None
+        if isinstance(year_cached, int) and not isinstance(year_cached, bool):
+            return year_cached
         if budget < 1.0:
             return None
         try:
@@ -929,12 +966,16 @@ class StreamAggregator:
             logger.warning(f"[DIRECT] ano indisponível para {imdb_id}: {exc}")
             return None
         if year is not None:
-            await self._gravar_best_effort(key, year, 30 * 86400, "-")  # type: ignore[arg-type]
+            await self._gravar_best_effort(key, {"year": year}, 30 * 86400, "-")
         return year
 
     @staticmethod
-    def _direct_cache_key(source_id: str, imdb_id: str, type: str) -> str:
-        return f"direct:{DIRECT_CACHE_VERSION}:{source_id}:{imdb_id}:{type}"
+    def _direct_cache_key(provider: DirectProvider, imdb_id: str, type: str) -> str:
+        """A chave inclui a configuração que muda o resultado (região, canais)."""
+        source_id = SOURCE_ID_BY_CLASS[provider.__class__]
+        scope = provider.cache_scope()
+        scope_part = f":{scope}" if scope else ""
+        return f"direct:{DIRECT_CACHE_VERSION}:{source_id}{scope_part}:{imdb_id}:{type}"
 
     async def _direct_streams(
         self,
@@ -958,9 +999,8 @@ class StreamAggregator:
         found: list[DirectResult] = []
         pending: list[DirectProvider] = []
         for provider in providers:
-            source_id = SOURCE_ID_BY_CLASS[provider.__class__]
             try:
-                cached = await cache.get(self._direct_cache_key(source_id, imdb_id, type))
+                cached = await cache.get(self._direct_cache_key(provider, imdb_id, type))
             except Exception:
                 cached = None
             if isinstance(cached, list):
@@ -997,22 +1037,32 @@ class StreamAggregator:
     ) -> list[DirectResult]:
         # Só busca título e ano quando alguma fonte precisa deles. As que usam
         # o ID IMDb direto (ex.: TMDB) não dependem do Cinemeta.
+        loop = asyncio.get_running_loop()
+        # Prazo interno um pouco ANTES do externo (`wait_for` em get_streams):
+        # assim a falha de uma fonte lenta é registrada e o circuit breaker
+        # pode abrir. Se o corte externo viesse primeiro, a fonte seria
+        # cancelada sem deixar rastro e todo pedido pagaria a espera de novo.
+        deadline = loop.time() + max(0.0, budget - DIRECT_DEADLINE_MARGIN_SECONDS)
+
+        def restante() -> float:
+            return max(0.0, deadline - loop.time())
+
         queries: list[str] = []
         year: int | None = None
         if any(p.NEEDS_TITLE_YEAR for p in providers):
             titulo_original, titulo_ptbr = await self._fetch_title(
-                imdb_id, type, req_id, min(budget, MAX_BUDGET_TITLE_FETCH + 1.0)
+                imdb_id, type, req_id, min(restante(), MAX_BUDGET_TITLE_FETCH + 1.0)
             )
             if titulo_original == imdb_id and titulo_ptbr == imdb_id:
                 logger.warning(f"[{req_id}] [DIRECT] título não resolvido — fontes por título puladas")
             else:
-                year = await self._fetch_year(imdb_id, type, self._budget_remaining_for(budget))
+                year = await self._fetch_year(imdb_id, type, min(restante(), MAX_BUDGET_TITLE_FETCH))
                 if year is None:
                     logger.warning(f"[{req_id}] [DIRECT] ano não resolvido — fontes por título puladas")
                 else:
                     queries = list(dict.fromkeys([titulo_original, titulo_ptbr]))
         title_ready = bool(queries) and year is not None
-        timeout = min(settings.SCRAPER_TIMEOUT_SECONDS + 2.0, budget)
+        timeout = min(settings.SCRAPER_TIMEOUT_SECONDS + 2.0, restante())
 
         async def run(
             provider: DirectProvider,
@@ -1044,11 +1094,20 @@ class StreamAggregator:
                 continue  # pulada: sem telemetria e, principalmente, sem cache
             health = self.source_health.setdefault(provider.name, {})
             health.update(last_elapsed_ms=round(elapsed_ms), last_checked_at=time.time())
-            source_id = SOURCE_ID_BY_CLASS[provider.__class__]
-            key = self._direct_cache_key(source_id, imdb_id, type)
+            key = self._direct_cache_key(provider, imdb_id, type)
             if isinstance(resultado, Exception):
                 self._registrar_falha(health, str(resultado) or resultado.__class__.__name__)
                 logger.warning(f"[{req_id}] [DIRECT] [{provider.name}] FALHOU: {resultado}")
+                continue
+            # Prazo de limite/cota da origem vira cooldown, como nos scrapers;
+            # health.skip_until é persistido e sobrevive a um reinício.
+            until = getattr(provider, "rate_limited_until", 0.0)
+            if isinstance(until, (int, float)) and until > time.monotonic():
+                self._registrar_falha(
+                    health, provider.last_error or "limite de requisições", "unavailable"
+                )
+                health["skip_until"] = max(health.get("skip_until") or 0.0, until)
+                logger.warning(f"[{req_id}] [DIRECT] [{provider.name}] em limite/cota — pausada")
                 continue
             erro = provider.last_error
             if not resultado and erro:
@@ -1074,10 +1133,6 @@ class StreamAggregator:
             todos.extend(unique)
         await self._persist_health()
         return todos
-
-    @staticmethod
-    def _budget_remaining_for(budget: float) -> float:
-        return max(1.0, min(budget, MAX_BUDGET_TITLE_FETCH))
 
     @staticmethod
     def _formatar_direto(result: DirectResult) -> StreamResult:
@@ -1267,7 +1322,7 @@ class StreamAggregator:
         )
 
     async def _gravar_best_effort(
-        self, chave: str, payload: list, ttl: int | None, req_id: str
+        self, chave: str, payload: list | dict, ttl: int | None, req_id: str
     ) -> bool:
         """
         Grava no cache tolerando falha.
@@ -1455,9 +1510,9 @@ class StreamAggregator:
     def get_source_health(self) -> list[dict]:
         """Retorna disponibilidade administrativa e saúde operacional."""
         agora = time.monotonic()
-        by_name = {scraper.name: scraper for scraper in self.scrapers}
+        by_name = {s.name: s for s in [*self.scrapers, *self.direct_providers]}
         items: list[dict] = []
-        for flag_name, scraper_cls in SCRAPER_REGISTRY:
+        for flag_name, scraper_cls in ALL_REGISTRY:
             enabled = bool(getattr(settings, flag_name, False))
             name = scraper_cls.name
             source_id = SOURCE_ID_BY_FLAG[flag_name]
@@ -1469,7 +1524,25 @@ class StreamAggregator:
             active_origin = BaseScraper._origin(
                 instance.base_url if instance is not None else scraper_cls.base_url
             )
-            if enabled:
+            is_configured = getattr(scraper_cls, "is_configured", None)
+            if enabled and callable(is_configured) and not is_configured():
+                # Habilitada pelo administrador, mas falta chave/token no servidor.
+                data = {
+                    "id": source_id,
+                    "source": name,
+                    "flag": flag_name,
+                    "enabled": True,
+                    "status": "not_configured",
+                    "last_count": None,
+                    "last_error": "Falta configuração no servidor (chave ou token)",
+                    "last_elapsed_ms": None,
+                    "last_checked_at": None,
+                    "consecutive_failures": 0,
+                    "cooldown_remaining_seconds": 0,
+                    "active_origin": active_origin,
+                    "configured_mirrors": len(configured_origins),
+                }
+            elif enabled:
                 data = dict(self.source_health.get(name, {"status": "not_checked"}))
                 data.update(
                     id=source_id,
@@ -1562,5 +1635,5 @@ class StreamAggregator:
         )
 
     async def close(self) -> None:
-        for scraper in self.scrapers:
+        for scraper in [*self.scrapers, *self.direct_providers]:
             await scraper.close()

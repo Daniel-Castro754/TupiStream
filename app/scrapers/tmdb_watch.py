@@ -55,6 +55,9 @@ class TmdbWatchProvider(DirectProvider):
         region = (settings.TMDB_WATCH_REGION or "BR").strip().upper()
         self.region = region if _REGION_RE.fullmatch(region) else "BR"
 
+    def cache_scope(self) -> str:
+        return self.region
+
     def _host_permitido(self, host: str) -> bool:
         # A API fica em api.themoviedb.org; o link devolvido, em www.themoviedb.org.
         return host in ("api.themoviedb.org", "www.themoviedb.org")

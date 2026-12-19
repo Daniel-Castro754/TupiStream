@@ -1,5 +1,6 @@
 """Fontes de vídeo direto (sem torrent): Internet Archive (vídeo) e Wikimedia Commons."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -598,7 +599,8 @@ class TestYouTube:
             )
         assert [s.ytId for s in streams] == ["BBBBBBBBBBB", "AAAAAAAAAAA"]
         assert "Dublado" in streams[0].name and "Dublado" not in streams[1].name
-        assert ttls["direct:v1:youtube:tt1160419:movie"] == 24 * 3600
+        key = next(k for k in ttls if k.startswith("direct:v1:youtube:") and k.endswith(":tt1160419:movie"))
+        assert ttls[key] == 24 * 3600
         assert "infoHash" not in streams[0].model_dump(exclude_none=True)
 
 
@@ -744,3 +746,230 @@ class TestTmdbWatch:
             )
         yt.search_direct.assert_not_awaited()
         assert not any(k.startswith("direct:") for k in memory.data)
+
+
+class TestRevisaoDoPR:
+    """Cobre os achados da revisão: prazo, saúde, close, cache, tarefa órfã, cota."""
+
+    @staticmethod
+    def _aggregator(*providers):
+        with (
+            patch("app.services.stream_aggregator._build_scraper_list", return_value=[]),
+            patch("app.services.stream_aggregator._build_direct_list", return_value=list(providers)),
+        ):
+            return StreamAggregator()
+
+    @staticmethod
+    def _torrent():
+        from app.models.torrent import TorrentResult
+
+        return TorrentResult(
+            title="Nosferatu 1922 1080p Dublado", info_hash="a" * 40,
+            magnet="magnet:?xt=urn:btih:" + "a" * 40, quality="1080p", source="Teste",
+        )
+
+    @pytest.mark.asyncio
+    async def test_provedor_lento_nao_atrasa_os_torrents(self, monkeypatch):
+        import time
+
+        from app.models.config import settings
+
+        monkeypatch.setattr(settings, "REQUEST_BUDGET_SECONDS", 2.2)
+        provider = ArchiveVideoProvider()
+
+        async def trava(*args):
+            await asyncio.sleep(30)
+
+        provider.search_direct = trava
+        aggregator = self._aggregator(provider)
+        with (
+            patch("app.services.stream_aggregator.cache", _MemoryCache()),
+            patch.object(StreamAggregator, "_fetch_title", AsyncMock(return_value=("N", "N"))),
+            patch.object(StreamAggregator, "_fetch_year", AsyncMock(return_value=1922)),
+            patch.object(StreamAggregator, "_search_and_cache", AsyncMock(return_value=[self._torrent()])),
+        ):
+            t0 = time.monotonic()
+            streams = await aggregator.get_streams(
+                "tt0013442", "movie", "req", selected_sources=frozenset({"yts", "archivevideo"})
+            )
+            elapsed = time.monotonic() - t0
+        assert elapsed < 3.0
+        assert [bool(s.infoHash) for s in streams] == [True]
+        assert aggregator.source_health[provider.name]["consecutive_failures"] == 1
+
+    @pytest.mark.asyncio
+    async def test_prazo_externo_corta_a_tarefa_direta_inteira(self, monkeypatch):
+        import time
+
+        from app.models.config import settings
+
+        monkeypatch.setattr(settings, "REQUEST_BUDGET_SECONDS", 2.2)
+        aggregator = self._aggregator(ArchiveVideoProvider())
+        cancelada = {"sim": False}
+
+        async def trava(*args, **kwargs):
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                cancelada["sim"] = True
+                raise
+
+        with (
+            patch.object(StreamAggregator, "_direct_streams", trava),
+            patch.object(StreamAggregator, "_search_and_cache", AsyncMock(return_value=[self._torrent()])),
+            patch("app.services.stream_aggregator.cache", _MemoryCache()),
+        ):
+            t0 = time.monotonic()
+            streams = await aggregator.get_streams(
+                "tt1", "movie", "req", selected_sources=frozenset({"yts", "archivevideo"})
+            )
+        assert time.monotonic() - t0 < 3.0
+        assert len(streams) == 1 and cancelada["sim"]
+
+    def test_health_inclui_fontes_diretas_e_marca_nao_configurada(self, monkeypatch):
+        from app.models.config import settings
+
+        monkeypatch.setattr(settings, "YOUTUBE_API_KEY", "")
+        monkeypatch.setattr(settings, "TMDB_ACCESS_TOKEN", "")
+        aggregator = self._aggregator(ArchiveVideoProvider())
+        by_id = {item["id"]: item for item in aggregator.get_source_health()}
+        assert {"archivevideo", "commonsvideo", "youtube", "tmdbwatch"} <= set(by_id)
+        assert by_id["archivevideo"]["status"] == "not_checked"
+        assert by_id["youtube"]["status"] == "not_configured"
+        assert by_id["tmdbwatch"]["status"] == "not_configured"
+        assert by_id["commonsvideo"]["enabled"] is True
+
+    def test_health_reflete_a_telemetria_da_fonte_direta(self):
+        provider = ArchiveVideoProvider()
+        aggregator = self._aggregator(provider)
+        aggregator._registrar_falha(
+            aggregator.source_health[provider.name], "timeout", "unavailable"
+        )
+        item = next(i for i in aggregator.get_source_health() if i["id"] == "archivevideo")
+        assert item["status"] == "unavailable" and item["last_error"] == "timeout"
+
+    @pytest.mark.asyncio
+    async def test_close_fecha_tambem_os_provedores_diretos(self):
+        direto = ArchiveVideoProvider()
+        direto.close = AsyncMock()
+        aggregator = self._aggregator(direto)
+        torrent_scraper = MagicMock()
+        torrent_scraper.close = AsyncMock()
+        aggregator.scrapers = [torrent_scraper]
+        await aggregator.close()
+        direto.close.assert_awaited_once()
+        torrent_scraper.close.assert_awaited_once()
+
+    def test_cache_muda_com_a_regiao_do_tmdb_e_com_os_canais_do_youtube(self, monkeypatch):
+        from app.models.config import settings
+        from app.scrapers.tmdb_watch import TmdbWatchProvider
+        from app.scrapers.youtube_video import YouTubeVideoProvider
+
+        monkeypatch.setattr(settings, "TMDB_ACCESS_TOKEN", "t")
+        monkeypatch.setattr(settings, "YOUTUBE_API_KEY", "k")
+        key = StreamAggregator._direct_cache_key
+
+        monkeypatch.setattr(settings, "TMDB_WATCH_REGION", "BR")
+        br = key(TmdbWatchProvider(), "tt1", "movie")
+        monkeypatch.setattr(settings, "TMDB_WATCH_REGION", "PT")
+        assert key(TmdbWatchProvider(), "tt1", "movie") != br
+        assert br == "direct:v1:tmdbwatch:BR:tt1:movie"
+
+        monkeypatch.setattr(settings, "YOUTUBE_CHANNEL_IDS", CANAL)
+        a = key(YouTubeVideoProvider(), "tt1", "movie")
+        monkeypatch.setattr(settings, "YOUTUBE_CHANNEL_IDS", CANAL_2)
+        assert key(YouTubeVideoProvider(), "tt1", "movie") != a
+
+        assert key(ArchiveVideoProvider(), "tt1", "movie") == "direct:v1:archivevideo:tt1:movie"
+
+    @pytest.mark.asyncio
+    async def test_excecao_depois_da_busca_cancela_a_tarefa_direta(self):
+        # A falha acontece DEPOIS da busca de torrents, no laço de formatação:
+        # é o caso que antes deixava a tarefa direta órfã.
+        aggregator = self._aggregator(ArchiveVideoProvider())
+        estado = {"cancelada": False, "iniciada": asyncio.Event()}
+
+        async def longa(*args, **kwargs):
+            estado["iniciada"].set()
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                estado["cancelada"] = True
+                raise
+
+        async def busca(*args, **kwargs):
+            await estado["iniciada"].wait()  # garante que a tarefa direta já começou
+            return [self._torrent()]
+
+        def quebra(*args, **kwargs):
+            raise RuntimeError("falha inesperada")
+
+        with (
+            patch.object(StreamAggregator, "_direct_streams", longa),
+            patch.object(StreamAggregator, "_search_and_cache", busca),
+            patch("app.services.stream_aggregator._p2p_safe_for_request", quebra),
+            patch("app.services.stream_aggregator.cache", _MemoryCache()),
+            pytest.raises(RuntimeError),
+        ):
+            await aggregator.get_streams(
+                "tt1", "movie", "req", selected_sources=frozenset({"yts", "archivevideo"})
+            )
+        await asyncio.sleep(0)
+        assert estado["cancelada"]
+
+    @pytest.mark.asyncio
+    async def test_ano_fica_no_cache_como_dict_e_nao_repete_a_chamada(self):
+        aggregator = self._aggregator()
+        memory = _MemoryCache()
+        chamadas = {"n": 0}
+
+        class _Client:
+            def __init__(self, *a, **k): ...
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): return False
+
+            async def get(self, url):
+                chamadas["n"] += 1
+                resp = MagicMock(status_code=200)
+                resp.json.return_value = {"meta": {"year": "2021"}}
+                return resp
+
+        with patch("app.services.stream_aggregator.cache", memory), patch("httpx.AsyncClient", _Client):
+            assert await aggregator._fetch_year("tt1160419", "movie", 4.0) == 2021
+            assert await aggregator._fetch_year("tt1160419", "movie", 4.0) == 2021
+        assert chamadas["n"] == 1
+        assert memory.data["meta_year:v1:tt1160419"] == {"year": 2021}
+
+    @pytest.mark.asyncio
+    async def test_cota_esgotada_vira_cooldown_persistido_e_a_fonte_e_pulada(self):
+        import time
+
+        provider = ArchiveVideoProvider()
+
+        async def esgota(*args):
+            provider.last_error = "YouTube: cota esgotada ou chave inválida"
+            provider.rate_limited_until = time.monotonic() + 3600
+            return []
+
+        provider.search_direct = AsyncMock(side_effect=esgota)
+        aggregator = self._aggregator(provider)
+        memory = _MemoryCache()
+        with (
+            patch("app.services.stream_aggregator.cache", memory),
+            patch.object(StreamAggregator, "_fetch_title", AsyncMock(return_value=("N", "N"))),
+            patch.object(StreamAggregator, "_fetch_year", AsyncMock(return_value=1922)),
+        ):
+            for _ in range(2):
+                await aggregator.get_streams(
+                    "tt1", "movie", "req", selected_sources=frozenset({"archivevideo"})
+                )
+        assert provider.search_direct.await_count == 1  # a 2ª requisição pulou a fonte
+        assert aggregator.source_health[provider.name]["skip_until"] > time.monotonic()
+        snapshot = memory.data["source_health:v1"][provider.name]
+        assert snapshot["skip_until_wall"] > time.time()
+        assert not any(k.startswith("direct:") for k in memory.data)
+
+    def test_titulo_exibido_do_youtube_e_o_do_filme(self):
+        import app.scrapers.youtube_video as yt
+
+        assert not hasattr(yt, "normalize_title_for_display")

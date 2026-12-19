@@ -55,6 +55,10 @@ class DirectProvider(BaseScraper):
     cache_ttl: int | None = None
     negative_cache_ttl: int | None = None
 
+    def cache_scope(self) -> str:
+        """Parte da configuração que muda o resultado e, por isso, a chave de cache."""
+        return ""
+
     @classmethod
     def is_configured(cls) -> bool:
         """False quando a fonte precisa de configuração do servidor que falta."""

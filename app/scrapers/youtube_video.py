@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import time
@@ -70,6 +71,9 @@ class YouTubeVideoProvider(DirectProvider):
         # Cabeçalho, não query string: a URL aparece em logs de requisição.
         self.client.headers["X-Goog-Api-Key"] = settings.YOUTUBE_API_KEY
         self.channel_ids = parse_channel_ids(settings.YOUTUBE_CHANNEL_IDS)
+
+    def cache_scope(self) -> str:
+        return hashlib.sha1(",".join(self.channel_ids).encode(), usedforsecurity=False).hexdigest()[:8]
 
     def _host_permitido(self, host: str) -> bool:
         return host == "www.googleapis.com"
@@ -141,7 +145,7 @@ class YouTubeVideoProvider(DirectProvider):
                 DirectResult(
                     kind="youtube",
                     target=video_id,
-                    title=normalize_title_for_display(info["title"], query),
+                    title=" ".join(query.split()),
                     source=f"YouTube • {info['channel']}" if info["channel"] else "YouTube",
                     quality="HD" if content.get("definition") == "hd" else "SD",
                     year=parse_year(info["title"]),
@@ -164,7 +168,3 @@ class YouTubeVideoProvider(DirectProvider):
         items = data.get("items") if data else None
         return items if isinstance(items, list) else []
 
-
-def normalize_title_for_display(video_title: str, query: str) -> str:
-    """Mostra o título do filme, não o do vídeo com "Filme Completo Dublado"."""
-    return " ".join(query.split())
