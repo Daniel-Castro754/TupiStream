@@ -162,6 +162,10 @@ class GoogleDriveAuth:
             raise DriveAuthError("O Google não devolveu um token de acesso.")
         return token
 
+    def drop_access_token(self, connection_id: str) -> None:
+        """Esquece o token de acesso em memória (o Google o recusou antes de expirar)."""
+        self._access_tokens.pop(connection_id, None)
+
     async def status(self, connection_id: str) -> dict:
         """{'connected': bool, 'email': str|None}. Conexão revogada é apagada."""
         if not CONNECTION_ID_RE.fullmatch(connection_id or ""):

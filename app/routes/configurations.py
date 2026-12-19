@@ -124,4 +124,5 @@ async def configured_streams(
         response=None,
         include_p2p=private.include_p2p,
         preferred_audio=private.preferred_audio,
+        drive_connection_id=private.drive_connection_id,
     )

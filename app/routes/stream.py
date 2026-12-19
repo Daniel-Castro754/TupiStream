@@ -245,6 +245,7 @@ async def _get_selected_streams(
     response: Response | None,
     include_p2p: bool,
     preferred_audio: AudioPreference = DEFAULT_AUDIO,
+    drive_connection_id: str | None = None,
 ) -> dict:
     selected = parse_selected_sources(source_ids)
     if response is not None and rd_token:
@@ -269,6 +270,7 @@ async def _get_selected_streams(
         episode=episode,
         selected_sources=selected,
         preferred_audio=preferred_audio,
+        drive_connection_id=drive_connection_id,
     )
     elapsed = (time.monotonic() - t0) * 1000
     logger.info(

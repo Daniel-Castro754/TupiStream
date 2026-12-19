@@ -51,11 +51,24 @@ Estas fontes entregam o vídeo por HTTPS e tocam direto no Stremio, sem Real-Deb
 
 Para não confundir refilmagens com o original, essas fontes só mostram um vídeo quando o título é idêntico **e** o ano confere (tolerância de um ano). Sem o ano do filme, não mostram nada. Domínio público varia por país: confira se a obra é livre onde você está. As opções de vídeo direto aparecem depois dos torrents e não ocupam o lugar deles.
 
-### Minha biblioteca (Google Drive) — etapa 1: conexão
+### Minha biblioteca (Google Drive)
 
-Quem hospeda o servidor pode habilitar o login com o Google para, nas próximas
-etapas, buscar filmes e séries **dos próprios arquivos** do usuário no Drive.
-Nesta etapa só a conexão existe: a busca e a reprodução ainda não estão ativas.
+Quem hospeda o servidor pode habilitar o login com o Google para buscar filmes e
+séries **dos próprios arquivos** do usuário no Drive. Os vídeos que casam com o
+título aparecem no topo, como "Minha biblioteca". Nesta etapa a opção **abre o
+arquivo no Drive** (navegador ou app); tocar direto no Stremio é a próxima etapa.
+
+Como o casamento funciona:
+
+- Filmes: o título do nome do arquivo (ou da pasta) precisa ser igual ao título do
+  filme, e o ano do nome precisa estar a ±1 do ano real. Sem ano no nome, o arquivo
+  aparece depois dos que têm o ano certo. Trailers e amostras são ignorados.
+- Séries: o nome precisa ter o episódio (`S01E02`, `1x02`, `Temporada 1 Episódio 2`),
+  ou estar numa pasta "Temporada N" com `E02` no nome. O título pode vir do arquivo
+  ou da pasta da série.
+- O índice dos vídeos fica só na memória do servidor por 15 minutos (até 10 mil
+  vídeos e 10 mil pastas por conta); nomes de arquivo não vão para logs nem para disco.
+- Só entram arquivos com tipo de vídeo reconhecido pelo Drive (`video/*`).
 
 Para habilitar:
 
