@@ -108,6 +108,9 @@ class Settings(BaseSettings):
     ENABLE_GOOGLE_DRIVE: bool = False
     GOOGLE_OAUTH_CLIENT_ID: str = ""
     GOOGLE_OAUTH_CLIENT_SECRET: str = ""
+    # Reprodução da biblioteca: o servidor repassa os bytes do Drive ao player.
+    DRIVE_MAX_CONCURRENT_STREAMS: int = 6
+    DRIVE_PLAY_LINK_TTL_SECONDS: int = 12 * 3600
 
     # Todas as fontes ficam disponíveis na instalação padrão. As fontes
     # instáveis continuam protegidas pelo circuit breaker do agregador.

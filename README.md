@@ -55,8 +55,7 @@ Para não confundir refilmagens com o original, essas fontes só mostram um víd
 
 Quem hospeda o servidor pode habilitar o login com o Google para buscar filmes e
 séries **dos próprios arquivos** do usuário no Drive. Os vídeos que casam com o
-título aparecem no topo, como "Minha biblioteca". Nesta etapa a opção **abre o
-arquivo no Drive** (navegador ou app); tocar direto no Stremio é a próxima etapa.
+título aparecem no topo, como "Minha biblioteca", e **tocam direto no Stremio**.
 
 Como o casamento funciona:
 
@@ -69,6 +68,21 @@ Como o casamento funciona:
 - O índice dos vídeos fica só na memória do servidor por 15 minutos (até 10 mil
   vídeos e 10 mil pastas por conta); nomes de arquivo não vão para logs nem para disco.
 - Só entram arquivos com tipo de vídeo reconhecido pelo Drive (`video/*`).
+
+Reprodução:
+
+- O Stremio recebe `{BASE_URL}/drive/play/{token}`. O token é cifrado, vale 12 horas
+  (`DRIVE_PLAY_LINK_TTL_SECONDS`) e não revela a conta nem o arquivo; a credencial do
+  Google nunca sai do servidor.
+- O servidor busca os bytes no Drive e os repassa com suporte a `Range` (avançar e
+  voltar no vídeo). Isso funciona em qualquer cliente, mas **o tráfego do vídeo passa
+  pelo servidor**: em hospedagem com banda limitada, ajuste `DRIVE_MAX_CONCURRENT_STREAMS`
+  (padrão 6; acima disso o servidor responde 503 com `Retry-After`).
+- Arquivos que não são MP4/WebM (MKV, AVI…) são marcados como "não prontos para a web":
+  o Stremio Desktop, o celular e a TV tocam; o navegador pode não tocar o codec.
+- O Google limita a banda de download de arquivos muito acessados (cota diária por
+  arquivo); nesse caso a reprodução falha com erro 502 até a cota voltar.
+- Desconectar o Google em `/configure` invalida todos os links já entregues.
 
 Para habilitar:
 

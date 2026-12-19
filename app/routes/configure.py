@@ -190,7 +190,7 @@ def _render_source_picker(entries: list[dict[str, str]]) -> str:
 
 DRIVE_SECTION_HTML = """
     <div class="form-group" id="drive-card">
-      <label>Minha biblioteca (Google Drive) <small>(etapa 2: busca)</small></label>
+      <label>Minha biblioteca (Google Drive) </label>
       <p class="security-note" id="drive-status">Nao conectado.</p>
       <div class="btn-group">
         <a class="btn btn-secondary" id="drive-connect" href="/oauth/google/start">Conectar Google Drive</a>
@@ -200,8 +200,8 @@ DRIVE_SECTION_HTML = """
         Pede acesso somente leitura aos seus arquivos. Guardamos apenas o token de
         renovacao, criptografado; nunca a sua senha. Voce pode desconectar aqui ou em
         myaccount.google.com/permissions. Seus videos do Drive aparecem no topo dos
-        resultados quando o nome do arquivo (ou da pasta) bate com o titulo. Por enquanto
-        o arquivo abre no Drive; a reproducao dentro do Stremio chega na proxima etapa.
+        resultados quando o nome do arquivo (ou da pasta) bate com o titulo e tocam no
+        Stremio. O video passa pelo servidor deste addon, entao depende da banda dele.
       </p>
     </div>
 """

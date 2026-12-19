@@ -226,14 +226,14 @@ def match_library(
     return [m.entry for m in matches]
 
 
-def to_result(entry: DriveFile) -> DirectResult | None:
-    """Opção do Stremio que abre o arquivo no Drive (etapa 2: sem reproduzir no player)."""
+def to_result(entry: DriveFile, play_url: str | None = None) -> DirectResult | None:
+    """Opção do Stremio: toca pelo servidor (`play_url`) ou, sem ela, abre no Drive."""
     if not _FILE_ID_RE.fullmatch(entry.id):
         return None
     languages, _dual, dubbed = release_audio(entry.name)
     return DirectResult(
-        kind="external",
-        target=f"https://drive.google.com/file/d/{entry.id}/view",
+        kind="url" if play_url else "external",
+        target=play_url or f"https://drive.google.com/file/d/{entry.id}/view",
         title=_EXTENSION.sub("", entry.name)[:200],
         source=f"Google Drive · {entry.folders[0]}" if entry.folders else "Google Drive",
         quality=_quality_of(entry),
@@ -242,6 +242,19 @@ def to_result(entry: DriveFile) -> DirectResult | None:
         audio_languages=languages,
         dubbed=dubbed,
     )
+
+
+_WEB_READY = (".mp4", ".m4v", ".webm")
+
+
+def playback_hints(entry: DriveFile) -> dict:
+    """Dicas do Stremio para o arquivo: formatos além de MP4/WebM não tocam no navegador."""
+    hints: dict = {"bingeGroup": "tupi-drive", "filename": entry.name[:255]}
+    if entry.size:
+        hints["videoSize"] = entry.size
+    if not entry.name.lower().endswith(_WEB_READY):
+        hints["notWebReady"] = True
+    return hints
 
 
 # ── índice ──
@@ -392,15 +405,17 @@ class DriveLibrary:
         type: str,
         season: int | None = None,
         episode: int | None = None,
-    ) -> list[DirectResult]:
+    ) -> list[DriveFile]:
         files = await self.index(connection_id)
         matched = match_library(
             files, titles=titles, year=year, type=type, season=season, episode=episode
         )
-        results = [r for r in (to_result(f) for f in matched) if r is not None]
-        return results[:MAX_RESULTS]
+        return [f for f in matched if _FILE_ID_RE.fullmatch(f.id)][:MAX_RESULTS]
 
 
 drive_library = DriveLibrary()
 
-__all__ = ["DriveFile", "DriveLibrary", "DriveLibraryError", "drive_library", "match_library"]
+__all__ = [
+    "DriveFile", "DriveLibrary", "DriveLibraryError", "drive_library",
+    "match_library", "playback_hints", "to_result",
+]

@@ -30,7 +30,13 @@ from app.scrapers.torrent_galaxy import TorrentGalaxyScraper
 from app.scrapers.youtube_video import YouTubeVideoProvider
 from app.scrapers.yts import YTSScraper
 from app.services.cache import CacheWriteError, cache
-from app.services.drive_library import DriveLibraryError, drive_library
+from app.services.drive_library import (
+    DriveLibraryError,
+    drive_library,
+    playback_hints,
+    to_result,
+)
+from app.services.drive_playback import make_play_token
 from app.services.labeler import (
     build_direct_name,
     build_direct_title,
@@ -755,7 +761,8 @@ class StreamAggregator:
         if drive_connection_id:
             drive_task = asyncio.create_task(
                 self._drive_streams(
-                    drive_connection_id, imdb_id, type, season, episode, req_id, t_start
+                    drive_connection_id, imdb_id, type, season, episode, req_id, t_start,
+                    request_base_url,
                 )
             )
         try:
@@ -1007,8 +1014,13 @@ class StreamAggregator:
         episode: int | None,
         req_id: str,
         t_start: float,
+        request_base_url: str | None = None,
     ) -> list[StreamResult]:
-        """Arquivos da biblioteca do usuário no Drive que casam com o título pedido."""
+        """Arquivos da biblioteca do usuário no Drive que casam com o título pedido.
+
+        Com a URL base do servidor, o arquivo toca no próprio Stremio pelo proxy
+        `/drive/play/...`; sem ela, a opção abre o arquivo no Drive.
+        """
         set_req_id(req_id)
         budget = self._budget_para_scrapers(t_start)
         if budget <= MIN_BUDGET_SCRAPERS:
@@ -1037,7 +1049,21 @@ class StreamAggregator:
             # Mensagem sem nomes de arquivo nem credenciais.
             logger.warning(f"[{req_id}] [DRIVE] biblioteca indisponível: {exc}")
             return []
-        return [self._formatar_direto(r) for r in found]
+        streams: list[StreamResult] = []
+        for entry in found:
+            play_url = (
+                f"{request_base_url.rstrip('/')}/drive/play/{make_play_token(connection_id, entry.id)}"
+                if request_base_url
+                else None
+            )
+            result = to_result(entry, play_url)
+            if result is None:
+                continue
+            stream = self._formatar_direto(result)
+            if play_url:
+                stream.behaviorHints = playback_hints(entry)
+            streams.append(stream)
+        return streams
 
     @staticmethod
     def _direct_cache_key(provider: DirectProvider, imdb_id: str, type: str) -> str:
