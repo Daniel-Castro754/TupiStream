@@ -30,3 +30,4 @@ class DirectResult(BaseModel):
     license: str | None = None  # ex: "Domínio público", "CC BY 4.0"
     audio_languages: list[str] = Field(default_factory=list)
     dubbed: bool = False
+    note: str | None = None  # linha extra no stream, ex: serviços onde assistir

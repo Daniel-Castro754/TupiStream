@@ -52,6 +52,10 @@ SCRAPER_UI_INFO: dict[str, dict[str, str]] = {
         "emoji": "&#x25B6;",
         "description": "Filmes completos de canais licenciados escolhidos pelo administrador. Abre no YouTube. Exige chave da API no servidor.",
     },
+    "ENABLE_TMDB_WATCH": {
+        "emoji": "&#x1F4FA;",
+        "description": "Mostra onde o título está disponível grátis (ou com anúncios) no Brasil, como Pluto TV e Plex. Abre no navegador. Dados do JustWatch via TMDB; este produto usa a API do TMDB mas não é endossado nem certificado por ele. Exige token do TMDB no servidor.",
+    },
     "ENABLE_TORRENT_GALAXY": {
         "emoji": "&#x1F6E1;",
         "description": "Domínio principal sem DNS; mirrors testados responderam 403 anti-bot.",
@@ -81,6 +85,7 @@ SOURCE_TYPE_BY_FLAG = {
     "ENABLE_ARCHIVE_VIDEO": "Vídeo direto / domínio público",
     "ENABLE_COMMONS_VIDEO": "Vídeo direto / conteúdo livre",
     "ENABLE_YOUTUBE": "YouTube / canais licenciados",
+    "ENABLE_TMDB_WATCH": "Link / onde assistir",
     "ENABLE_APACHE_TORRENT": "WordPress / HTML",
     "ENABLE_COMANDO_FILMES": "WordPress / HTML",
     "ENABLE_HDR_TORRENT": "WordPress / HTML",
@@ -103,6 +108,7 @@ OPTIONAL_SOURCE_FLAGS = frozenset(
         "ENABLE_ARCHIVE_VIDEO",
         "ENABLE_COMMONS_VIDEO",
         "ENABLE_YOUTUBE",
+        "ENABLE_TMDB_WATCH",
     }
 )
 

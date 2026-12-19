@@ -73,8 +73,14 @@ def build_direct_name(result: DirectResult) -> str:
 
 
 def build_direct_title(result: DirectResult) -> str:
-    details = [d for d in ("Vídeo direto", result.size, result.source) if d]
+    mode = {"external": "Abre no navegador", "youtube": "Abre no YouTube"}.get(
+        result.kind, "Vídeo direto"
+    )
+    details = [d for d in (mode, result.size, result.source) if d]
     heading = " ".join(result.title.split())
     if result.year:
         heading = f"{heading} ({result.year})"
-    return "\n".join([" • ".join(details), heading])
+    lines = [" • ".join(details), heading]
+    if result.note:
+        lines.append(result.note)
+    return "\n".join(lines)

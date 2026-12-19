@@ -269,10 +269,12 @@ class TestCommonsVideo:
 
 class TestRegistry:
     def test_ids_diretos_e_de_torrent_nao_se_misturam(self):
-        assert DIRECT_SOURCE_IDS == {"archivevideo", "commonsvideo", "youtube"}
+        assert DIRECT_SOURCE_IDS == {"archivevideo", "commonsvideo", "youtube", "tmdbwatch"}
         assert not DIRECT_SOURCE_IDS & TORRENT_SOURCE_IDS
-        selected = parse_source_ids("youtube,commonsvideo,yts,archivevideo")
-        assert ordered_source_ids(selected) == ["yts", "archivevideo", "commonsvideo", "youtube"]
+        selected = parse_source_ids("tmdbwatch,youtube,commonsvideo,yts,archivevideo")
+        assert ordered_source_ids(selected) == [
+            "yts", "archivevideo", "commonsvideo", "youtube", "tmdbwatch",
+        ]
 
     def test_fontes_diretas_aparecem_desmarcadas_na_configuracao(self):
         html = _build_config_html()
@@ -598,3 +600,147 @@ class TestYouTube:
         assert "Dublado" in streams[0].name and "Dublado" not in streams[1].name
         assert ttls["direct:v1:youtube:tt1160419:movie"] == 24 * 3600
         assert "infoHash" not in streams[0].model_dump(exclude_none=True)
+
+
+LINK = "https://www.themoviedb.org/movie/438631-dune/watch?locale=BR"
+
+
+class TestTmdbWatch:
+    def _provider(self, monkeypatch, find, providers):
+        from app.models.config import settings
+        from app.scrapers.tmdb_watch import TmdbWatchProvider
+
+        monkeypatch.setattr(settings, "TMDB_ACCESS_TOKEN", "token-secreto-de-teste")
+        monkeypatch.setattr(settings, "TMDB_WATCH_REGION", "BR")
+        provider = TmdbWatchProvider()
+
+        async def fake_get(url, **kwargs):
+            return _response(find if "/find/" in url else providers)
+
+        provider._get = AsyncMock(side_effect=fake_get)
+        return provider
+
+    FIND = {"movie_results": [{"id": 438631, "title": "Duna", "release_date": "2021-09-15"}]}
+
+    def _region(self, **kinds):
+        return {"results": {"BR": {"link": LINK, **kinds}, "US": {"link": "https://x", "free": []}}}
+
+    @staticmethod
+    def _p(name, priority=1):
+        return {"provider_name": name, "display_priority": priority}
+
+    @pytest.mark.asyncio
+    async def test_lista_gratis_e_com_anuncios_e_atribui_o_justwatch(self, monkeypatch):
+        provider = self._provider(monkeypatch, self.FIND, self._region(
+            free=[self._p("Mercado Play", 2), self._p("Pluto TV", 1)],
+            ads=[self._p("Plex", 1), self._p("Pluto TV", 1)],
+            flatrate=[self._p("Netflix")], rent=[self._p("Apple TV")],
+        ))
+        results = await provider.search_direct("", "tt1160419", "movie", None)
+        assert len(results) == 1
+        r = results[0]
+        assert (r.kind, r.target, r.title, r.year) == ("external", LINK, "Duna", 2021)
+        assert "Grátis: Pluto TV, Mercado Play" in r.note
+        assert "Com anúncios: Plex" in r.note and "Pluto TV" not in r.note.split("anúncios:")[1]
+        assert "Netflix" not in r.note and "Apple" not in r.note
+        assert "JustWatch" in r.note
+
+    @pytest.mark.asyncio
+    async def test_sem_gratis_na_regiao_ou_id_desconhecido_nao_mostra_nada(self, monkeypatch):
+        so_assinatura = self._provider(
+            monkeypatch, self.FIND, self._region(flatrate=[self._p("Netflix")])
+        )
+        assert await so_assinatura.search_direct("", "tt1160419", "movie", None) == []
+        outra_regiao = self._provider(
+            monkeypatch, self.FIND, {"results": {"US": {"link": "https://x", "free": [self._p("Tubi")]}}}
+        )
+        assert await outra_regiao.search_direct("", "tt1160419", "movie", None) == []
+        desconhecido = self._provider(monkeypatch, {"movie_results": []}, {})
+        assert await desconhecido.search_direct("", "tt1160419", "movie", None) == []
+        assert desconhecido.last_error is None
+
+    @pytest.mark.asyncio
+    async def test_serie_usa_tv_e_id_invalido_nao_consulta(self, monkeypatch):
+        provider = self._provider(
+            monkeypatch,
+            {"tv_results": [{"id": 1, "name": "Série", "first_air_date": "2019-01-01"}]},
+            self._region(free=[self._p("Pluto TV")]),
+        )
+        assert len(await provider.search_direct("", "tt0944947", "series", None)) == 1
+        urls = [c.args[0] for c in provider._get.await_args_list]
+        assert any("/3/tv/1/watch/providers" in u for u in urls)
+        provider._get.reset_mock()
+        assert await provider.search_direct("", "../../x", "movie", None) == []
+        provider._get.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_link_fora_do_tmdb_e_recusado(self, monkeypatch):
+        provider = self._provider(monkeypatch, self.FIND, {"results": {"BR": {
+            "link": "https://evil.example/watch", "free": [self._p("Pluto TV")]}}})
+        assert await provider.search_direct("", "tt1160419", "movie", None) == []
+
+    def test_token_vai_em_cabecalho_e_nunca_na_url(self, monkeypatch):
+        provider = self._provider(monkeypatch, self.FIND, {})
+        assert provider.client.headers["Authorization"] == "Bearer token-secreto-de-teste"
+
+    @pytest.mark.asyncio
+    async def test_token_nao_aparece_nas_urls_consultadas(self, monkeypatch):
+        provider = self._provider(monkeypatch, self.FIND, self._region(free=[self._p("Pluto TV")]))
+        await provider.search_direct("", "tt1160419", "movie", None)
+        for call in provider._get.await_args_list:
+            assert "token-secreto" not in call.args[0] and "api_key" not in call.args[0]
+
+    def test_regiao_invalida_cai_para_br_e_sem_token_fica_indisponivel(self, monkeypatch):
+        from app.models.config import settings
+        from app.scrapers.tmdb_watch import TmdbWatchProvider
+
+        monkeypatch.setattr(settings, "TMDB_ACCESS_TOKEN", "t")
+        monkeypatch.setattr(settings, "TMDB_WATCH_REGION", "brasil; drop")
+        assert TmdbWatchProvider().region == "BR"
+        monkeypatch.setattr(settings, "TMDB_ACCESS_TOKEN", "")
+        assert not TmdbWatchProvider.is_configured()
+
+    @pytest.mark.asyncio
+    async def test_agregador_nao_busca_titulo_nem_ano_e_formata_externalurl(self, monkeypatch):
+        provider = self._provider(monkeypatch, self.FIND, self._region(free=[self._p("Pluto TV")]))
+        with (
+            patch("app.services.stream_aggregator._build_scraper_list", return_value=[]),
+            patch("app.services.stream_aggregator._build_direct_list", return_value=[provider]),
+        ):
+            aggregator = StreamAggregator()
+        fetch_title = AsyncMock(side_effect=AssertionError("não deveria buscar título"))
+        fetch_year = AsyncMock(side_effect=AssertionError("não deveria buscar ano"))
+        with (
+            patch("app.services.stream_aggregator.cache", _MemoryCache()),
+            patch.object(StreamAggregator, "_fetch_title", fetch_title),
+            patch.object(StreamAggregator, "_fetch_year", fetch_year),
+        ):
+            streams = await aggregator.get_streams(
+                "tt1160419", "movie", "req", selected_sources=frozenset({"tmdbwatch"})
+            )
+        assert len(streams) == 1
+        dumped = streams[0].model_dump(exclude_none=True)
+        assert dumped["externalUrl"] == LINK and "url" not in dumped
+        assert "Grátis (BR)" in dumped["name"]
+        assert "Abre no navegador" in dumped["title"] and "Pluto TV" in dumped["title"]
+
+    @pytest.mark.asyncio
+    async def test_fonte_por_titulo_pulada_sem_titulo_nao_cacheia_vazio(self, monkeypatch):
+        yt = ArchiveVideoProvider()
+        yt.search_direct = AsyncMock(return_value=[])
+        with (
+            patch("app.services.stream_aggregator._build_scraper_list", return_value=[]),
+            patch("app.services.stream_aggregator._build_direct_list", return_value=[yt]),
+        ):
+            aggregator = StreamAggregator()
+        memory = _MemoryCache()
+        with (
+            patch("app.services.stream_aggregator.cache", memory),
+            patch.object(StreamAggregator, "_fetch_title", AsyncMock(return_value=("tt1", "tt1"))),
+            patch.object(StreamAggregator, "_fetch_year", AsyncMock(return_value=2021)),
+        ):
+            await aggregator.get_streams(
+                "tt1", "movie", "req", selected_sources=frozenset({"archivevideo"})
+            )
+        yt.search_direct.assert_not_awaited()
+        assert not any(k.startswith("direct:") for k in memory.data)

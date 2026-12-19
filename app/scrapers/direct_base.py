@@ -50,6 +50,8 @@ class DirectProvider(BaseScraper):
     kind_label: str = "Vídeo direto"
     #: TTL do cache de resultados (None = padrão do servidor). Fontes com cota
     #: baixa, como o YouTube, guardam por mais tempo.
+    #: False quando a fonte localiza o título pelo ID IMDb e dispensa título e ano.
+    NEEDS_TITLE_YEAR: bool = True
     cache_ttl: int | None = None
     negative_cache_ttl: int | None = None
 

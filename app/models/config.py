@@ -94,6 +94,12 @@ class Settings(BaseSettings):
     ENABLE_YOUTUBE: bool = True
     YOUTUBE_API_KEY: str = ""
     YOUTUBE_CHANNEL_IDS: str = ""
+    # "Onde assistir grátis": usa a API de provedores do TMDB (dados JustWatch).
+    # Exige o token de acesso de leitura (v4) do TMDB, enviado em cabeçalho; a
+    # chave v3 só funcionaria na URL, o que a vazaria em logs.
+    ENABLE_TMDB_WATCH: bool = True
+    TMDB_ACCESS_TOKEN: str = ""
+    TMDB_WATCH_REGION: str = "BR"
 
     # Todas as fontes ficam disponíveis na instalação padrão. As fontes
     # instáveis continuam protegidas pelo circuit breaker do agregador.

@@ -27,6 +27,7 @@ from app.scrapers.rutracker import RuTrackerScraper
 from app.scrapers.torrent_1337x import Torrent1337xScraper
 from app.scrapers.torrent_galaxy import TorrentGalaxyScraper
 from app.scrapers.youtube_video import YouTubeVideoProvider
+from app.scrapers.tmdb_watch import TmdbWatchProvider
 from app.scrapers.yts import YTSScraper
 from app.services.cache import CacheWriteError, cache
 from app.services.labeler import (
@@ -121,6 +122,7 @@ DIRECT_REGISTRY: list[tuple[str, type[DirectProvider]]] = [
     ("ENABLE_ARCHIVE_VIDEO", ArchiveVideoProvider),
     ("ENABLE_COMMONS_VIDEO", CommonsVideoProvider),
     ("ENABLE_YOUTUBE", YouTubeVideoProvider),
+    ("ENABLE_TMDB_WATCH", TmdbWatchProvider),
 ]
 
 SOURCE_ID_BY_FLAG: dict[str, str] = {
@@ -138,6 +140,7 @@ SOURCE_ID_BY_FLAG: dict[str, str] = {
     "ENABLE_ARCHIVE_VIDEO": "archivevideo",
     "ENABLE_COMMONS_VIDEO": "commonsvideo",
     "ENABLE_YOUTUBE": "youtube",
+    "ENABLE_TMDB_WATCH": "tmdbwatch",
 }
 ALL_REGISTRY: list[tuple[str, type[BaseScraper]]] = [*SCRAPER_REGISTRY, *DIRECT_REGISTRY]
 SOURCE_ID_BY_CLASS = {
@@ -753,7 +756,7 @@ class StreamAggregator:
             cache_key = f"{cache_key}:sources={source_key}"
 
         direct_task: asyncio.Task[list[StreamResult]] | None = None
-        if selected_sources and selected_sources & DIRECT_SOURCE_IDS and type == "movie":
+        if selected_sources and selected_sources & DIRECT_SOURCE_IDS:
             direct_task = asyncio.create_task(
                 self._direct_streams(imdb_id, type, req_id, t_start, selected_sources)
             )
@@ -992,28 +995,37 @@ class StreamAggregator:
         req_id: str,
         budget: float,
     ) -> list[DirectResult]:
-        titulo_original, titulo_ptbr = await self._fetch_title(
-            imdb_id, type, req_id, min(budget, MAX_BUDGET_TITLE_FETCH + 1.0)
-        )
-        if titulo_original == imdb_id and titulo_ptbr == imdb_id:
-            logger.warning(f"[{req_id}] [DIRECT] título não resolvido — fontes diretas puladas")
-            return []
-        year = await self._fetch_year(imdb_id, type, self._budget_remaining_for(budget))
-        if year is None:
-            logger.warning(f"[{req_id}] [DIRECT] ano não resolvido — fontes diretas puladas")
-            return []
-
-        queries = list(dict.fromkeys([titulo_original, titulo_ptbr]))
+        # Só busca título e ano quando alguma fonte precisa deles. As que usam
+        # o ID IMDb direto (ex.: TMDB) não dependem do Cinemeta.
+        queries: list[str] = []
+        year: int | None = None
+        if any(p.NEEDS_TITLE_YEAR for p in providers):
+            titulo_original, titulo_ptbr = await self._fetch_title(
+                imdb_id, type, req_id, min(budget, MAX_BUDGET_TITLE_FETCH + 1.0)
+            )
+            if titulo_original == imdb_id and titulo_ptbr == imdb_id:
+                logger.warning(f"[{req_id}] [DIRECT] título não resolvido — fontes por título puladas")
+            else:
+                year = await self._fetch_year(imdb_id, type, self._budget_remaining_for(budget))
+                if year is None:
+                    logger.warning(f"[{req_id}] [DIRECT] ano não resolvido — fontes por título puladas")
+                else:
+                    queries = list(dict.fromkeys([titulo_original, titulo_ptbr]))
+        title_ready = bool(queries) and year is not None
         timeout = min(settings.SCRAPER_TIMEOUT_SECONDS + 2.0, budget)
 
-        async def run(provider: DirectProvider) -> tuple[DirectProvider, list[DirectResult] | Exception, float]:
+        async def run(
+            provider: DirectProvider,
+        ) -> tuple[DirectProvider, list[DirectResult] | Exception | None, float]:
             set_req_id(req_id)
+            if provider.NEEDS_TITLE_YEAR and not title_ready:
+                return provider, None, 0.0  # pulada: não é falha nem "vazio"
             provider.last_error = None
             t0 = time.monotonic()
             collected: list[DirectResult] = []
             try:
                 async with asyncio.timeout(timeout):
-                    for query in queries:
+                    for query in (queries if provider.NEEDS_TITLE_YEAR else [""]):
                         collected.extend(
                             await provider.search_direct(query, imdb_id, type, year)
                         )
@@ -1028,6 +1040,8 @@ class StreamAggregator:
 
         todos: list[DirectResult] = []
         for provider, resultado, elapsed_ms in outcomes:
+            if resultado is None:
+                continue  # pulada: sem telemetria e, principalmente, sem cache
             health = self.source_health.setdefault(provider.name, {})
             health.update(last_elapsed_ms=round(elapsed_ms), last_checked_at=time.time())
             source_id = SOURCE_ID_BY_CLASS[provider.__class__]
