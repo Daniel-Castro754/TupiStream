@@ -15,6 +15,8 @@ from app.routes.configurations import router as configurations_router
 from app.routes.configure import router as configure_router
 from app.routes.drive_auth import router as drive_auth_router
 from app.routes.drive_play import router as drive_play_router
+from app.routes.mega_check import router as mega_check_router
+from app.routes.mega_play import router as mega_play_router
 from app.routes.stream import (
     SourceIdsPath,
     aggregator,
@@ -108,6 +110,8 @@ app.include_router(configure_router)
 app.include_router(configurations_router)
 app.include_router(drive_auth_router)
 app.include_router(drive_play_router)
+app.include_router(mega_play_router)
+app.include_router(mega_check_router)
 app.include_router(stream_router)
 
 

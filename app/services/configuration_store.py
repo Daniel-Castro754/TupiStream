@@ -19,6 +19,9 @@ CONFIG_ID_RE = re.compile(r"^[A-Za-z0-9_-]{32}$")
 CONFIG_CACHE_PREFIX = "configuration:v1:"
 
 
+MAX_MEGA_LINKS = 3
+
+
 class ConfigurationNotFoundError(LookupError):
     """O ID não existe ou expirou."""
 
@@ -34,6 +37,9 @@ class PrivateConfiguration:
     source_ids: tuple[str, ...]
     preferred_audio: AudioPreference = DEFAULT_AUDIO
     drive_connection_id: str | None = None
+    # Links de pastas compartilhadas do Mega. Cada link contém a chave de leitura,
+    # então só existem aqui, cifrados.
+    mega_links: tuple[str, ...] = ()
 
 
 def _read_or_create_file_key(path_value: str) -> bytes:
@@ -92,6 +98,7 @@ class ConfigurationStore:
         source_ids: tuple[str, ...],
         preferred_audio: AudioPreference = DEFAULT_AUDIO,
         drive_connection_id: str | None = None,
+        mega_links: tuple[str, ...] = (),
     ) -> str:
         config_id = secrets.token_urlsafe(24)
         data = {
@@ -102,6 +109,8 @@ class ConfigurationStore:
         }
         if drive_connection_id:
             data["drive_connection_id"] = drive_connection_id
+        if mega_links:
+            data["mega_links"] = list(mega_links)
         ciphertext = seal_json(data)
         await cache.set(
             CONFIG_CACHE_PREFIX + config_id,
@@ -127,15 +136,22 @@ class ConfigurationStore:
             source_ids = payload["source_ids"]
             preferred_audio = payload.get("preferred_audio", DEFAULT_AUDIO)
             drive_connection_id = payload.get("drive_connection_id")
+            mega_links = payload.get("mega_links", [])
         except (InvalidToken, UnicodeError, ValueError, KeyError, TypeError) as exc:
             raise ConfigurationCorruptError from exc
         if drive_connection_id is not None and (
             not isinstance(drive_connection_id, str) or not CONFIG_ID_RE.fullmatch(drive_connection_id)
         ):
             raise ConfigurationCorruptError
+        if not (
+            isinstance(mega_links, list)
+            and len(mega_links) <= MAX_MEGA_LINKS
+            and all(isinstance(link, str) and len(link) <= 300 for link in mega_links)
+        ):
+            raise ConfigurationCorruptError
         if (
             not isinstance(rd_token, str)
-            or (not rd_token and not drive_connection_id)
+            or (not rd_token and not drive_connection_id and not mega_links)
             or not isinstance(include_p2p, bool)
             or not isinstance(source_ids, list)
             or not source_ids
@@ -145,7 +161,12 @@ class ConfigurationStore:
         ):
             raise ConfigurationCorruptError
         return PrivateConfiguration(
-            rd_token, include_p2p, tuple(source_ids), preferred_audio, drive_connection_id
+            rd_token,
+            include_p2p,
+            tuple(source_ids),
+            preferred_audio,
+            drive_connection_id,
+            tuple(mega_links),
         )
 
 
