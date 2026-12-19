@@ -30,6 +30,7 @@ from app.scrapers.torrent_galaxy import TorrentGalaxyScraper
 from app.scrapers.youtube_video import YouTubeVideoProvider
 from app.scrapers.yts import YTSScraper
 from app.services.cache import CacheWriteError, cache
+from app.services.configuration_store import MAX_ADDON_URLS
 from app.services.drive_library import (
     DriveLibraryError,
     drive_library,
@@ -47,6 +48,7 @@ from app.services.labeler import (
 )
 from app.services.mega import MegaError, mega_library, parse_folder_link
 from app.services.mega_playback import make_play_token as make_mega_token
+from app.services.user_addons import AddonError, user_addons
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +164,7 @@ ALL_SOURCE_IDS = frozenset(SOURCE_FLAG_BY_ID)
 DIRECT_SOURCE_IDS = frozenset(SOURCE_ID_BY_FLAG[flag] for flag, _ in DIRECT_REGISTRY)
 TORRENT_SOURCE_IDS = ALL_SOURCE_IDS - DIRECT_SOURCE_IDS
 MAX_DIRECT_STREAMS = 5
+MAX_PERSONAL_ADDON_STREAMS = 30
 DIRECT_DEADLINE_MARGIN_SECONDS = 0.3
 DIRECT_CACHE_VERSION = "v1"
 
@@ -726,6 +729,7 @@ class StreamAggregator:
         preferred_audio: AudioPreference = DEFAULT_AUDIO,
         drive_connection_id: str | None = None,
         mega_links: tuple[str, ...] = (),
+        addon_urls: tuple[str, ...] = (),
     ) -> list[StreamResult]:
         """
         Busca streams em todos os scrapers e formata para o Stremio.
@@ -763,11 +767,15 @@ class StreamAggregator:
         # configuração tem uma conexão ou um link. Também roda em paralelo e
         # também é cancelada em caso de erro.
         drive_task: asyncio.Task[list[StreamResult]] | None = None
-        if drive_connection_id or (mega_links and settings.ENABLE_MEGA):
+        if (
+            drive_connection_id
+            or (mega_links and settings.ENABLE_MEGA)
+            or (addon_urls and settings.ENABLE_USER_ADDONS)
+        ):
             drive_task = asyncio.create_task(
                 self._personal_streams(
                     drive_connection_id, mega_links, imdb_id, type, season, episode,
-                    req_id, t_start, request_base_url,
+                    req_id, t_start, request_base_url, addon_urls,
                 )
             )
         try:
@@ -1021,8 +1029,10 @@ class StreamAggregator:
         req_id: str,
         t_start: float,
         request_base_url: str | None,
+        addon_urls: tuple[str, ...] = (),
     ) -> list[StreamResult]:
-        """Arquivos da biblioteca do usuário (Drive e Mega) que casam com o título pedido.
+        """Fontes pessoais: arquivos do Drive e do Mega que casam com o título e os
+        addons Stremio do próprio usuário. Cada uma falha sozinha.
 
         Com a URL base do servidor, o arquivo toca no próprio Stremio pelo proxy
         (`/drive/play/...` ou `/mega/play/...`). O Drive, sem ela, abre no navegador.
@@ -1031,31 +1041,88 @@ class StreamAggregator:
         budget = self._budget_para_scrapers(t_start)
         if budget <= MIN_BUDGET_SCRAPERS:
             return []
+        want_files = bool(connection_id) or bool(
+            mega_links and settings.ENABLE_MEGA and request_base_url
+        )
+        addon_task: asyncio.Task[list[StreamResult]] | None = None
+        if addon_urls and settings.ENABLE_USER_ADDONS:
+            stremio_id = imdb_id
+            if type == "series" and season is not None and episode is not None:
+                stremio_id = f"{imdb_id}:{season}:{episode}"
+            # Começa já: os addons não esperam a resolução do título.
+            addon_task = asyncio.create_task(
+                self._addon_streams(addon_urls, type, imdb_id, stremio_id, req_id)
+            )
+        try:
+            file_jobs = []
+            if want_files:
+                query = await self._library_query(imdb_id, type, season, episode, req_id, t_start)
+                if query is not None:
+                    if connection_id:
+                        file_jobs.append(
+                            self._drive_streams(connection_id, query, req_id, request_base_url)
+                        )
+                    if mega_links and settings.ENABLE_MEGA and request_base_url:
+                        file_jobs.append(
+                            self._mega_streams(mega_links, query, req_id, request_base_url)
+                        )
+            groups = await asyncio.gather(*file_jobs)
+            # Arquivos do próprio usuário primeiro; depois os addons dele.
+            if addon_task is not None:
+                groups = [*groups, await addon_task]
+        except BaseException:
+            if addon_task is not None and not addon_task.done():
+                addon_task.cancel()
+            raise
+        return [stream for group in groups for stream in group]
+
+    async def _library_query(
+        self,
+        imdb_id: str,
+        type: str,
+        season: int | None,
+        episode: int | None,
+        req_id: str,
+        t_start: float,
+    ) -> dict | None:
+        budget = self._budget_para_scrapers(t_start)
         titulo_original, titulo_ptbr = await self._fetch_title(
             imdb_id, type, req_id, min(budget, MAX_BUDGET_TITLE_FETCH + 1.0)
         )
         if titulo_original == imdb_id and titulo_ptbr == imdb_id:
             logger.warning(f"[{req_id}] [BIBLIOTECA] título não resolvido — biblioteca pulada")
-            return []
+            return None
         year = None
         if type == "movie":
             year = await self._fetch_year(
                 imdb_id, type, min(self._budget_para_scrapers(t_start), MAX_BUDGET_TITLE_FETCH)
             )
-        query = {
+        return {
             "titles": list(dict.fromkeys([titulo_original, titulo_ptbr])),
             "year": year,
             "type": type,
             "season": season,
             "episode": episode,
         }
-        jobs = []
-        if connection_id:
-            jobs.append(self._drive_streams(connection_id, query, req_id, request_base_url))
-        if mega_links and settings.ENABLE_MEGA and request_base_url:
-            jobs.append(self._mega_streams(mega_links, query, req_id, request_base_url))
-        groups = await asyncio.gather(*jobs)
-        return [stream for group in groups for stream in group]
+
+    async def _addon_streams(
+        self, urls: tuple[str, ...], type: str, imdb_id: str, stremio_id: str, req_id: str
+    ) -> list[StreamResult]:
+        async def one(raw: str) -> list[StreamResult]:
+            try:
+                return await user_addons.streams(
+                    raw, type=type, stremio_id=stremio_id, imdb_id=imdb_id
+                )
+            except AddonError as exc:
+                # A mensagem nunca cita a URL (ela traz as chaves do usuário).
+                logger.warning(f"[{req_id}] [ADDON] addon indisponível: {exc.message}")
+                return []
+            except Exception as exc:  # um addon com defeito não derruba os demais
+                logger.warning(f"[{req_id}] [ADDON] erro inesperado: {exc.__class__.__name__}")
+                return []
+
+        groups = await asyncio.gather(*(one(url) for url in urls[:MAX_ADDON_URLS]))
+        return [stream for group in groups for stream in group][:MAX_PERSONAL_ADDON_STREAMS]
 
     async def _drive_streams(
         self, connection_id: str, query: dict, req_id: str, request_base_url: str | None

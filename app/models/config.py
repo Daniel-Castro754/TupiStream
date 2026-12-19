@@ -115,6 +115,10 @@ class Settings(BaseSettings):
     # vídeo usa CPU do servidor, então o limite padrão é menor que o do Drive.
     ENABLE_MEGA: bool = False
     MEGA_MAX_CONCURRENT_STREAMS: int = 4
+    # Addons Stremio do próprio usuário (a URL de instalação traz as chaves dele).
+    # O servidor busca essa URL, então fica desligado até o administrador ligar.
+    ENABLE_USER_ADDONS: bool = False
+    USER_ADDON_TIMEOUT_SECONDS: float = 4.0
 
     # Todas as fontes ficam disponíveis na instalação padrão. As fontes
     # instáveis continuam protegidas pelo circuit breaker do agregador.

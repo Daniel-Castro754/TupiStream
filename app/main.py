@@ -11,6 +11,7 @@ from fastapi.responses import RedirectResponse
 from app.audio import AudioPreference
 from app.manifest import get_manifest
 from app.models.config import settings
+from app.routes.addon_check import router as addon_check_router
 from app.routes.configurations import router as configurations_router
 from app.routes.configure import router as configure_router
 from app.routes.drive_auth import router as drive_auth_router
@@ -112,6 +113,7 @@ app.include_router(drive_auth_router)
 app.include_router(drive_play_router)
 app.include_router(mega_play_router)
 app.include_router(mega_check_router)
+app.include_router(addon_check_router)
 app.include_router(stream_router)
 
 

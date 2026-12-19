@@ -188,6 +188,26 @@ def _render_source_picker(entries: list[dict[str, str]]) -> str:
   </div>"""
 
 
+ADDON_SECTION_HTML = """
+    <div class="form-group" id="addon-card">
+      <label for="addon-url-0">Meus addons Stremio</label>
+      <input type="password" class="addon-url" id="addon-url-0" placeholder="URL de instalacao (https://.../manifest.json)" autocomplete="off" spellcheck="false">
+      <input type="password" class="addon-url" id="addon-url-1" placeholder="Outro addon (opcional)" autocomplete="off" spellcheck="false">
+      <input type="password" class="addon-url" id="addon-url-2" placeholder="Outro addon (opcional)" autocomplete="off" spellcheck="false">
+      <div class="btn-group">
+        <button class="btn btn-secondary" id="addon-check" type="button">Verificar addons</button>
+      </div>
+      <p class="security-note" id="addon-status">Nenhum addon verificado.</p>
+      <p class="security-note">
+        Para addons que voce ja configurou com a sua chave de debrid ou o seu
+        Jackett/Prowlarr (IndexaBR, ProwJack, DebridBR e outros). Cole a URL de instalacao
+        ou o link stremio://. Ela contem as suas chaves: fica criptografada, vale so para
+        o seu link e nunca aparece na URL instalada. Os streams deles entram no topo da lista.
+      </p>
+    </div>
+"""
+
+
 MEGA_SECTION_HTML = """
     <div class="form-group" id="mega-card">
       <label for="mega-link-0">Minhas pastas do Mega</label>
@@ -238,7 +258,8 @@ def _build_config_html() -> str:
     return (CONFIG_HTML_TEMPLATE.replace("__SCRAPER_SECTIONS__", sections_html)
             .replace("__AUDIO_OPTIONS__", options)
             .replace("__DRIVE_SECTION__", DRIVE_SECTION_HTML if google_drive_auth.is_configured() else "")
-            .replace("__MEGA_SECTION__", MEGA_SECTION_HTML if settings.ENABLE_MEGA else ""))
+            .replace("__MEGA_SECTION__", MEGA_SECTION_HTML if settings.ENABLE_MEGA else "")
+            .replace("__ADDON_SECTION__", ADDON_SECTION_HTML if settings.ENABLE_USER_ADDONS else ""))
 
 
 @router.get("/configure", response_class=HTMLResponse)
@@ -647,6 +668,7 @@ CONFIG_HTML_TEMPLATE = """\
 
 __DRIVE_SECTION__
 __MEGA_SECTION__
+__ADDON_SECTION__
     <div class="mode-option">
       <label class="checkbox-row" for="include-p2p">
         <input type="checkbox" id="include-p2p">
@@ -800,6 +822,39 @@ __SCRAPER_SECTIONS__
     megaInputs.forEach(function(input) { input.addEventListener('input', clearManifest); });
   }
 
+  var addonInputs = Array.prototype.slice.call(document.querySelectorAll('.addon-url'));
+  var addonStatus = document.getElementById('addon-status');
+  function addonUrls() {
+    return addonInputs.map(function(input) { return input.value.trim(); })
+      .filter(function(value) { return value; });
+  }
+  var addonCheck = document.getElementById('addon-check');
+  if (addonCheck) {
+    addonCheck.addEventListener('click', async function() {
+      var urls = addonUrls();
+      if (!urls.length) { addonStatus.textContent = 'Cole a URL de instalacao de um addon.'; return; }
+      addonCheck.disabled = true;
+      addonStatus.textContent = 'Verificando...';
+      var parts = [];
+      for (var i = 0; i < urls.length; i++) {
+        try {
+          var res = await fetch('/api/addons/check', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({url: urls[i]})
+          });
+          var info = await res.json();
+          parts.push('Addon ' + (i + 1) + ': ' + (info.ok ? info.name : (info.error || 'erro')));
+        } catch (e) {
+          parts.push('Addon ' + (i + 1) + ': falha de rede');
+        }
+      }
+      addonStatus.textContent = parts.join(' | ');
+      addonCheck.disabled = false;
+    });
+    addonInputs.forEach(function(input) { input.addEventListener('input', clearManifest); });
+  }
+
   function clearManifest() {
     resultArea.classList.remove('visible');
     manifestUrl = '';
@@ -824,7 +879,8 @@ __SCRAPER_SECTIONS__
     }
 
     var megaList = megaLinks();
-    if (!token && !driveId && !megaList.length) {
+    var addonList = addonUrls();
+    if (!token && !driveId && !megaList.length && !addonList.length) {
       var sourcePrefix = '/sources/' + selectedSources.join(',');
       var audioPrefix = '/audio/' + language;
       manifestUrl = baseUrl + audioPrefix + sourcePrefix + '/manifest.json';
@@ -839,6 +895,7 @@ __SCRAPER_SECTIONS__
             rd_token: token,
             drive_connection_id: driveId || null,
             mega_links: megaList,
+            addon_urls: addonList,
             include_p2p: includeP2PInput.checked,
             preferred_audio: language,
             source_ids: selectedSources
@@ -855,6 +912,8 @@ __SCRAPER_SECTIONS__
         manifestUrl = data.manifest_url;
         tokenInput.value = '';
         megaInputs.forEach(function(input) { input.value = ''; });
+        addonInputs.forEach(function(input) { input.value = ''; });
+        if (addonStatus) { addonStatus.textContent = 'Addons salvos (criptografados).'; }
         if (megaStatus) { megaStatus.textContent = 'Links salvos (criptografados).'; }
         updateModeSummary();
       } catch (error) {
