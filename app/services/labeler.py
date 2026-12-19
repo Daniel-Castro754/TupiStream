@@ -1,5 +1,7 @@
 """Rótulos de texto para a lista de streams do Stremio."""
 
+import re
+
 from app.media_tags import release_quality, release_tags
 from app.models.direct import DirectResult
 from app.models.torrent import TorrentResult
@@ -72,6 +74,9 @@ def build_direct_name(result: DirectResult) -> str:
     return " • ".join(p for p in (ADDON_LABEL, audio, result.license or "Grátis", quality) if p)
 
 
+_TRAILING_YEAR = re.compile(r"\s*[\(\[]\s*(?:18|19|20)\d{2}\s*[\)\]]\s*$")
+
+
 def build_direct_title(result: DirectResult) -> str:
     mode = {"external": "Abre no navegador", "youtube": "Abre no YouTube"}.get(
         result.kind, "Vídeo direto"
@@ -79,7 +84,9 @@ def build_direct_title(result: DirectResult) -> str:
     details = [d for d in (mode, result.size, result.source) if d]
     heading = " ".join(result.title.split())
     if result.year:
-        heading = f"{heading} ({result.year})"
+        # Títulos do Archive já vêm como "Nosferatu ( 1922)": tira o ano do
+        # fim antes de acrescentar o nosso, para não sair "(1922) (1922)".
+        heading = f"{_TRAILING_YEAR.sub('', heading) or heading} ({result.year})"
     lines = [" • ".join(details), heading]
     if result.note:
         lines.append(result.note)

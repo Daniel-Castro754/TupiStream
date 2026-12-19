@@ -973,3 +973,27 @@ class TestRevisaoDoPR:
         import app.scrapers.youtube_video as yt
 
         assert not hasattr(yt, "normalize_title_for_display")
+
+
+class TestTituloDoStream:
+    @pytest.mark.parametrize(
+        "titulo",
+        ["Nosferatu", "Nosferatu (1922)", "Nosferatu ( 1922)", "Nosferatu [1922]"],
+    )
+    def test_ano_aparece_uma_so_vez(self, titulo):
+        from app.services.labeler import build_direct_title
+
+        result = DirectResult(target="https://archive.org/x.mp4", title=titulo, source="s", year=1922)
+        assert build_direct_title(result).splitlines()[-1] == "Nosferatu (1922)"
+
+    def test_titulo_que_e_so_um_ano_nao_fica_vazio(self):
+        from app.services.labeler import build_direct_title
+
+        result = DirectResult(target="https://archive.org/x.mp4", title="(1984)", source="s", year=1984)
+        assert build_direct_title(result).splitlines()[-1] == "(1984) (1984)"
+
+    def test_sem_ano_mantem_o_titulo(self):
+        from app.services.labeler import build_direct_title
+
+        result = DirectResult(target="https://archive.org/x.mp4", title="Curta", source="s")
+        assert build_direct_title(result).splitlines()[-1] == "Curta"
