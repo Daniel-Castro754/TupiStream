@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse
 
+from app.audio import DEFAULT_AUDIO, LANGUAGE_NAMES
 from app.models.config import settings
 from app.services.stream_aggregator import SCRAPER_REGISTRY, SOURCE_ID_BY_FLAG
 
@@ -152,7 +153,13 @@ def _build_config_html() -> str:
     """Monta a página de configuração com fontes disponíveis e bloqueadas."""
     enabled_entries, disabled_entries = _get_scraper_entries()
     sections_html = _render_source_picker(enabled_entries + disabled_entries)
-    return CONFIG_HTML_TEMPLATE.replace("__SCRAPER_SECTIONS__", sections_html)
+    options = "".join(
+        f'<option value="{code}"{" selected" if code == DEFAULT_AUDIO else ""}>{name}</option>'
+        for code, name in LANGUAGE_NAMES.items()
+    )
+    return (CONFIG_HTML_TEMPLATE.replace("__SCRAPER_SECTIONS__", sections_html)
+            .replace("__AUDIO_OPTIONS__", options)
+            .replace("__DEFAULT_AUDIO__", DEFAULT_AUDIO))
 
 
 @router.get("/configure", response_class=HTMLResponse)
@@ -221,6 +228,7 @@ CONFIG_HTML_TEMPLATE = """\
     color: #ccc;
   }
 
+  .form-group select,
   .form-group input[type="text"],
   .form-group input[type="password"] {
     width: 100%;
@@ -234,6 +242,7 @@ CONFIG_HTML_TEMPLATE = """\
     transition: border-color 0.2s;
   }
 
+  .form-group select:focus,
   .form-group input[type="text"]:focus,
   .form-group input[type="password"]:focus {
     border-color: #00b4d8;
@@ -530,6 +539,23 @@ CONFIG_HTML_TEMPLATE = """\
 
   <div class="card">
     <div class="form-group">
+      <label for="preferred-audio">Idioma de áudio prioritário</label>
+      <select id="preferred-audio" aria-describedby="audio-help">__AUDIO_OPTIONS__</select>
+      <p class="security-note" id="audio-help">
+        Escolha o mesmo idioma do player do Stremio. A preferência vale para este link.
+        Dublagens e áudios nesse idioma aparecem antes das demais resoluções.
+        Para mudar o idioma, gere e instale um novo link.
+      </p>
+      <details class="security-note">
+        <summary>Como ler as tags</summary>
+        <p><strong>Dublado PT-BR</strong> indica dublagem. <strong>Dual PT-BR/EN</strong>
+        indica dois idiomas. Sem os códigos, a fonte só informou que há duas faixas.
+        <strong>Filme EN</strong> é o idioma cadastrado para a obra. A faixa do arquivo pode variar.</p>
+        <p>As demais tags mostram resolução, HDR, codec, áudio, número de seeders (👥),
+        tamanho e fonte quando disponíveis.</p>
+      </details>
+    </div>
+    <div class="form-group">
       <label for="rd-token">Token Real-Debrid</label>
       <input type="password" id="rd-token" placeholder="Insira seu token da API do Real-Debrid" autocomplete="off" spellcheck="false">
       <a href="https://real-debrid.com/apitoken" target="_blank" rel="noopener" class="hint">Onde encontro meu token? &rarr;</a>
@@ -599,6 +625,7 @@ __SCRAPER_SECTIONS__
 <script>
 (function() {
   var tokenInput = document.getElementById('rd-token');
+  var preferredAudio = document.getElementById('preferred-audio');
   var includeP2PInput = document.getElementById('include-p2p');
   var sourceInputs = Array.prototype.slice.call(document.querySelectorAll('.source-toggle'));
   var modeSummary = document.getElementById('mode-summary');
@@ -608,7 +635,18 @@ __SCRAPER_SECTIONS__
   var manifestUrl = '';
 
   var generateButton = document.getElementById('btn-generate');
+  function clearManifest() {
+    resultArea.classList.remove('visible');
+    manifestUrl = '';
+    manifestInput.value = '';
+  }
+  [preferredAudio, includeP2PInput].concat(sourceInputs).forEach(function(input) {
+    input.addEventListener('change', clearManifest);
+  });
+  tokenInput.addEventListener('input', clearManifest);
   generateButton.addEventListener('click', async function() {
+    clearManifest();
+    var language = preferredAudio.value;
     var token = tokenInput.value.trim();
     var baseUrl = window.location.origin;
     var selectedSources = sourceInputs.filter(function(input) {
@@ -622,7 +660,8 @@ __SCRAPER_SECTIONS__
 
     if (!token) {
       var sourcePrefix = '/sources/' + selectedSources.join(',');
-      manifestUrl = baseUrl + sourcePrefix + '/manifest.json';
+      var audioPrefix = language === '__DEFAULT_AUDIO__' ? '' : '/audio/' + language;
+      manifestUrl = baseUrl + audioPrefix + sourcePrefix + '/manifest.json';
     } else {
       generateButton.disabled = true;
       generateButton.textContent = 'Protegendo configuracao...';
@@ -633,12 +672,17 @@ __SCRAPER_SECTIONS__
           body: JSON.stringify({
             rd_token: token,
             include_p2p: includeP2PInput.checked,
+            preferred_audio: language,
             source_ids: selectedSources
           })
         });
         var data = await response.json();
         if (!response.ok) {
           throw new Error(data.detail || 'Nao foi possivel salvar a configuracao');
+        }
+        if (language !== preferredAudio.value) {
+          showToast('O idioma mudou. Gere o link novamente.');
+          return;
         }
         manifestUrl = data.manifest_url;
         tokenInput.value = '';

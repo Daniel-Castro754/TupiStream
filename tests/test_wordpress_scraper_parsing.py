@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from app.models.torrent import TorrentResult
 from app.scrapers.apache_torrent import ApacheTorrentScraper
 from app.scrapers.comando_filmes import ComandoFilmesScraper
 
@@ -42,18 +43,15 @@ class TestDeteccaoDeQualidade:
 
 @pytest.mark.parametrize("scraper_cls", SCRAPER_CLASSES)
 class TestDeteccaoDeDublado:
-    @pytest.mark.parametrize("tag", ["DUBLADO", "DUAL", "NACIONAL", "PORTUGUES", "PT-BR"])
+    @pytest.mark.parametrize("tag", ["DUBLADO", "DUBLADA", "Dublado PT-BR", "DUBLADOS", "Dublada (PT-BR)"])
     def test_reconhece_tags_pt_br(self, scraper_cls, tag):
-        s = scraper_cls()
-        assert s._detectar_dublado(f"Filme.2026.1080p.{tag}") is True
+        assert TorrentResult(source=scraper_cls.name, info_hash="a"*40, magnet="", quality="1080p", title=f"Filme.2026.1080p.{tag}").dubbed is True
 
     def test_titulo_sem_tag_ptbr_e_false(self, scraper_cls):
-        s = scraper_cls()
-        assert s._detectar_dublado("Movie.2026.1080p.ENGLISH") is False
+        assert TorrentResult(source=scraper_cls.name, info_hash="a"*40, magnet="", quality="1080p", title="Movie.2026.1080p.ENGLISH").dubbed is False
 
     def test_case_insensitive(self, scraper_cls):
-        s = scraper_cls()
-        assert s._detectar_dublado("filme.2026.dublado") is True
+        assert TorrentResult(source=scraper_cls.name, info_hash="a"*40, magnet="", quality="1080p", title="filme.2026.dublado").dubbed is True
 
 
 @pytest.mark.parametrize("scraper_cls", SCRAPER_CLASSES)

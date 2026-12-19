@@ -6,7 +6,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urlsplit
 
+from app.audio import DEFAULT_AUDIO, AudioPreference, preference_rank
 from app.episode_matching import matches_explicit_episode
+from app.media_tags import release_tags
 from app.models.config import settings
 from app.models.torrent import StreamResult, TorrentResult
 from app.scrapers.apache_torrent import ApacheTorrentScraper
@@ -21,7 +23,7 @@ from app.scrapers.torrent_1337x import Torrent1337xScraper
 from app.scrapers.torrent_galaxy import TorrentGalaxyScraper
 from app.scrapers.yts import YTSScraper
 from app.services.cache import CacheWriteError, cache
-from app.services.labeler import build_stream_name, build_stream_title
+from app.services.labeler import build_stream_name, build_stream_title, quality_label
 
 logger = logging.getLogger(__name__)
 
@@ -212,7 +214,8 @@ def _binge_group(torrent: TorrentResult, canal: str) -> str:
     Qualidade e idioma sao o que o usuario quer manter constante ao
     maratonar, e sao estaveis entre episodios.
     """
-    idioma = "ptbr" if torrent.dubbed else "orig"
+    # Mantém o grupo PT-BR das instalações anteriores.
+    idioma = "-".join(sorted(code.replace("-", "") for code in torrent.audio_languages)) or "orig"
     qualidade = torrent.quality.lower().replace(" ", "") or "desconhecida"
     return f"brstreams-{canal}-{qualidade}-{idioma}"
 
@@ -250,20 +253,15 @@ def _is_cross_verified(torrent: TorrentResult) -> bool:
     return " + " in torrent.source
 
 
-def _sort_streams(results: list[tuple[TorrentResult, bool]]) -> list[tuple[TorrentResult, bool]]:
-    """
-    Ordena por: elegibilidade RD > vivo antes de morto > qualidade > dublado
-    > confirmado em múltiplas fontes > seeders.
-
-    O critério "vivo antes de morto" vem antes da qualidade de propósito:
-    um torrent 4K com 0 seeders confirmados não vai baixar nada — não faz
-    sentido ele aparecer acima de um 1080p saudável só pela qualidade.
-    """
+def _sort_streams(
+    results: list[tuple[TorrentResult, bool]], preferred_audio: AudioPreference = DEFAULT_AUDIO
+) -> list[tuple[TorrentResult, bool]]:
+    """Prioriza o áudio antes da resolução, preservando a penalidade de zero seeders."""
     return sorted(results, key=lambda item: (
         not item[1],
         _is_confirmed_dead(item[0]),
-        _quality_score(item[0].quality),
-        not item[0].dubbed,
+        preference_rank(item[0].audio_languages, item[0].dubbed, preferred_audio),
+        _quality_score(quality_label(item[0]) or "Desconhecida"),
         not _is_cross_verified(item[0]),
         -(item[0].seeders or 0),
     ))
@@ -275,7 +273,7 @@ MIN_BUDGET_TITLE_FETCH = 2.0   # fetch de título Cinemeta/TMDB
 MAX_BUDGET_TITLE_FETCH = 4.0   # teto do fetch de título (não consome mais que isso)
 MIN_BUDGET_SCRAPERS = 1.0      # rodada de scrapers
 PLAY_SESSION_TTL_SECONDS = 1800  # 30 min — cobre delay, reload e navegacao entre conteudos
-STREAM_CACHE_VERSION = "v2"  # invalida caches anteriores ao filtro de relevância
+STREAM_CACHE_VERSION = "v4"  # metadados de áudio, formato e codec
 
 
 class SearchBusyError(RuntimeError):
@@ -661,6 +659,7 @@ class StreamAggregator:
         season: int | None = None,
         episode: int | None = None,
         selected_sources: frozenset[str] | None = None,
+        preferred_audio: AudioPreference = DEFAULT_AUDIO,
     ) -> list[StreamResult]:
         """
         Busca streams em todos os scrapers e formata para o Stremio.
@@ -717,7 +716,7 @@ class StreamAggregator:
         # Ordena os torrents uma vez. No modo híbrido, cada torrent elegível
         # pode gerar duas opções: uma via RD e outra via P2P.
         pares = [(torrent, bool(rd_token and torrent.magnet)) for torrent in torrent_results]
-        torrents_ordenados = [torrent for torrent, _ in _sort_streams(pares)]
+        torrents_ordenados = [torrent for torrent, _ in _sort_streams(pares, preferred_audio)]
 
         max_streams = max(1, settings.MAX_STREAMS_PER_REQUEST)
         # No modo híbrido cada torrent pode virar duas entradas (RD + P2P).
@@ -1109,6 +1108,15 @@ class StreamAggregator:
                     sources.append(source)
 
             updates: dict = {"source": " + ".join(sources)}
+            updates["audio_languages"] = list(dict.fromkeys(
+                existing.audio_languages + torrent.audio_languages
+            ))
+            updates["dual_audio"] = existing.dual_audio or torrent.dual_audio
+            updates["movie_language"] = existing.movie_language or torrent.movie_language
+            updates["media_tags"] = list(dict.fromkeys(
+                existing.media_tags + torrent.media_tags
+                + release_tags(existing.title) + release_tags(torrent.title)
+            ))
             if existing.file_idx is None and torrent.file_idx is not None:
                 updates["file_idx"] = torrent.file_idx
             merged_sources = list(existing.sources)
@@ -1135,9 +1143,7 @@ class StreamAggregator:
             if existing.quality == "Desconhecida" and torrent.quality != "Desconhecida":
                 updates["quality"] = torrent.quality
 
-            # Dublado é aditivo: se QUALQUER fonte confirmou áudio PT-BR no
-            # mesmo arquivo, essa faixa existe — não faz sentido "esquecer"
-            # só porque a primeira fonte não detectou a tag no título dela.
+            # Preserva a indicação de dublagem mesmo se o título mais longo não a trouxer.
             if torrent.dubbed and not existing.dubbed:
                 updates["dubbed"] = True
 

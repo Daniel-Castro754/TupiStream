@@ -110,7 +110,7 @@ class TestBingeGroupEstavel:
 
     def test_separa_por_idioma(self):
         assert _binge_group(_torrent(dubbed=True), "rd") != _binge_group(
-            _torrent(dubbed=False), "rd"
+            _torrent(title="Filme 1080p ENG", dubbed=False), "rd"
         )
 
     def test_separa_rd_de_p2p(self):
@@ -156,7 +156,7 @@ class TestManifest:
     def test_identidade_e_versao_atualizadas(self):
         manifest = get_manifest()
         assert manifest["name"] == "Tupi Stream 🇧🇷"
-        assert manifest["version"] == "1.2.0"
+        assert manifest["version"] == "1.3.0"
 
     def test_declara_configurable(self):
         """A pagina /configure existe; sem isto o Stremio nao mostra o botao."""

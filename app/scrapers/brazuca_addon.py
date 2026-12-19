@@ -2,7 +2,9 @@ import asyncio
 import logging
 import re
 
+from app.audio import release_audio
 from app.info_hash import normalize_info_hash
+from app.media_tags import release_tags
 from app.models.config import settings
 from app.models.torrent import TorrentResult
 from app.scrapers.base import BaseScraper
@@ -106,14 +108,17 @@ class BrazucaAddonScraper(BaseScraper):
         magnet = f"magnet:?xt=urn:btih:{info_hash}"
 
         # Extrai título do stream
-        titulo = stream.get("title", "") or stream.get("name", "") or "Sem título"
-
-        # Detecta qualidade e dublado pelo título
-        quality = self._detectar_qualidade(titulo)
-        dubbed = self._detectar_dublado(titulo)
-
-        # Tenta extrair tamanho do título (ex: "1.4 GB" no texto)
-        size = self._extrair_tamanho_titulo(titulo)
+        titulo = stream.get("title") or stream.get("description") or stream.get("name") or "Sem título"
+        hints = stream.get("behaviorHints")
+        filename = hints.get("filename") if isinstance(hints, dict) else None
+        metadata = " | ".join(
+            part[:500] for part in (titulo, stream.get("name"), stream.get("description"), filename)
+            if isinstance(part, str)
+        )
+        languages, dual, dubbed = release_audio(metadata)
+        quality = self._detectar_qualidade(metadata)
+        size = self._extrair_tamanho_titulo(metadata)
+        seeds = re.search(r"(?:👥|seeders?\s*[:=]?)\s*(\d{1,8})\b", metadata, re.I)
 
         file_idx_raw = stream.get("fileIdx")
         file_idx = (
@@ -135,10 +140,13 @@ class BrazucaAddonScraper(BaseScraper):
             info_hash=info_hash,
             magnet=magnet,
             quality=quality,
-            dubbed=dubbed,
             source=self.name,
             size=size,
-            seeders=None,
+            seeders=int(seeds[1]) if seeds else None,
+            audio_languages=languages,
+            dubbed=dubbed,
+            dual_audio=dual,
+            media_tags=release_tags(metadata),
             file_idx=file_idx,
             sources=sources,
         )
@@ -155,14 +163,6 @@ class BrazucaAddonScraper(BaseScraper):
         if "480P" in titulo_upper:
             return "480p"
         return "Desconhecida"
-
-    def _detectar_dublado(self, titulo: str) -> bool:
-        """Detecta se o torrent é dublado PT-BR"""
-        titulo_upper = titulo.upper()
-        return any(
-            tag in titulo_upper
-            for tag in ["DUBLADO", "DUAL ÁUDIO", "DUAL AUDIO", "DUAL", "NACIONAL", "PORTUGUES", "PORTUGUESE", "PT-BR"]
-        )
 
     def _extrair_tamanho_titulo(self, titulo: str) -> str | None:
         """Tenta extrair o tamanho do arquivo a partir do texto do título"""

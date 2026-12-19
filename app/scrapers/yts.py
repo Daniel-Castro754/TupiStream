@@ -1,7 +1,9 @@
 import logging
 from urllib.parse import quote
 
+from app.audio import language_code
 from app.info_hash import normalize_info_hash
+from app.media_tags import release_tags
 from app.models.torrent import TorrentResult
 from app.scrapers.base import BaseScraper
 
@@ -74,7 +76,7 @@ class YTSScraper(BaseScraper):
             titulo_filme = filme.get("title_long") or filme.get("title", "")
             for torrent_info in filme.get("torrents") or []:
                 try:
-                    result = self._parsear_torrent(titulo_filme, torrent_info)
+                    result = self._parsear_torrent(titulo_filme, torrent_info, filme.get("language"))
                     if result:
                         resultados.append(result)
                 except Exception as exc:
@@ -83,27 +85,38 @@ class YTSScraper(BaseScraper):
         logger.info(f"[{self.name}] Encontrados {len(resultados)} torrents para '{imdb_id}'")
         return resultados
 
-    def _parsear_torrent(self, titulo: str, torrent_info: dict) -> TorrentResult | None:
+    def _parsear_torrent(self, titulo: str, torrent_info: dict, movie_language=None) -> TorrentResult | None:
         info_hash = normalize_info_hash(torrent_info.get("hash"))
         if info_hash is None:
             return None
         trackers_str = "&".join(f"tr={quote(tracker, safe=':/')}" for tracker in YTS_TRACKERS)
         magnet = f"magnet:?xt=urn:btih:{info_hash}&dn={quote(titulo)}&{trackers_str}"
 
+        # O idioma geral do filme não identifica as faixas de cada arquivo.
+        audio = torrent_info.get("audio_languages") or torrent_info.get("audio_language")
+        values = audio[:10] if isinstance(audio, list) else [audio]
+        languages = list(dict.fromkeys(code for v in values if (code := language_code(v))))
+        tags = release_tags(" ".join(
+            str(torrent_info.get(k) or "")[:64]
+            for k in ("type", "video_codec", "audio_codec", "audio_channels", "hdr")
+        ))
+        if torrent_info.get("type") == "web" and not any(t.startswith("WEB") for t in tags):
+            tags.insert(0, "WEB")
+        if torrent_info.get("hdr") is True and "HDR" not in tags:
+            tags.append("HDR")
+        if str(torrent_info.get("bit_depth")) in ("10", "12"):
+            tags.append(f"{torrent_info['bit_depth']} bits")
         return TorrentResult(
             title=f"{titulo} [{torrent_info.get('quality', 'Desconhecida')}]",
             info_hash=info_hash,
             magnet=magnet,
             quality=torrent_info.get("quality", "Desconhecida"),
-            dubbed=self._detectar_dublado(titulo),
+            movie_language=language_code(movie_language),
+            audio_languages=languages,
+            dual_audio=len(languages) == 2,
+            dubbed=torrent_info.get("dubbed") is True and bool(languages),
+            media_tags=tags,
             source=self.name,
             size=torrent_info.get("size"),
             seeders=torrent_info.get("seeds"),
-        )
-
-    def _detectar_dublado(self, titulo: str) -> bool:
-        titulo_upper = titulo.upper()
-        return any(
-            tag in titulo_upper
-            for tag in ["DUBLADO", "DUAL ÁUDIO", "DUAL AUDIO", "DUAL", "NACIONAL", "PORTUGUES", "PORTUGUESE", "PT-BR"]
         )

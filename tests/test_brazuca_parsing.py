@@ -19,14 +19,14 @@ class TestDeteccaoDeQualidadeEDublado:
         s = BrazucaAddonScraper()
         assert s._detectar_qualidade("Filme sem info") == "Desconhecida"
 
-    @pytest.mark.parametrize("tag", ["DUBLADO", "DUAL", "NACIONAL", "PORTUGUES", "PT-BR"])
+    @pytest.mark.parametrize("tag", ["DUBLADO", "DUBLADA", "Dublado PT-BR", "DUBLADOS", "Dublada (PT-BR)"])
     def test_dublado_reconhece_tags(self, tag):
         s = BrazucaAddonScraper()
-        assert s._detectar_dublado(f"Filme 1080p {tag}") is True
+        assert s._parsear_stream({"infoHash": "a" * 40, "title": f"Filme 1080p {tag}"}).dubbed
 
     def test_dublado_false_sem_tag(self):
         s = BrazucaAddonScraper()
-        assert s._detectar_dublado("Movie 1080p English") is False
+        assert not s._parsear_stream({"infoHash": "a" * 40, "title": "Movie 1080p English"}).dubbed
 
 
 class TestExtracaoDeTamanho:

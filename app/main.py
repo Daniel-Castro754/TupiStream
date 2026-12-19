@@ -8,6 +8,7 @@ from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 
+from app.audio import AudioPreference
 from app.manifest import get_manifest
 from app.models.config import settings
 from app.routes.configurations import router as configurations_router
@@ -122,6 +123,12 @@ async def health():
         "scraper_timeout_seconds": settings.SCRAPER_TIMEOUT_SECONDS,
         "sources": aggregator.get_source_health(),
     }
+
+
+@app.get("/audio/{preferred_audio}/sources/{source_ids}/manifest.json")
+async def manifest_with_audio(preferred_audio: AudioPreference, source_ids: SourceIdsPath):
+    parse_selected_sources(source_ids)
+    return get_manifest()
 
 
 @app.get("/sources/{source_ids}/manifest.json")

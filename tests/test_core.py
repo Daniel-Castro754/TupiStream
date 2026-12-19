@@ -136,11 +136,11 @@ class TestFormatarStream:
             has_play_url=True,
             stream_url="http://localhost/play/4k"
         )
-        assert result.name == "Tupi Stream • 4K DV HDR • RD"
+        assert result.name == "Tupi Stream • Dublado PT-BR • 4K • RD"
         assert result.title == (
-            "Filme.Exemplo.2024.2160p.WEB-DL.DV.HDR.HEVC.Atmos.Dublado\n"
-            "👥 120 • Dublado / PT-BR • 15.2 GB • HDR Torrent • RD\n"
-            "WEB-DL • HEVC / x265 • Atmos"
+            "DV • HDR • WEB-DL • HEVC • Atmos\n"
+            "👥 120 • 15.2 GB • HDR Torrent\n"
+            "Filme.Exemplo.2024.2160p.WEB-DL.DV.HDR.HEVC.Atmos.Dublado"
         )
 
     def test_name_title_filme_1080p_dual_ficam_escaneaveis(self):
@@ -150,18 +150,18 @@ class TestFormatarStream:
             size="2.1 GB",
             seeders=84,
             source="Apache Torrent",
-            dubbed=True,
+            dubbed=False,
         )
         result = self.agg._formatar_stream(
             torrent=torrent,
             has_play_url=False,
             stream_url=None
         )
-        assert result.name == "Tupi Stream • 1080p Dual"
+        assert result.name == "Tupi Stream • Dual PT-BR/EN • 1080p"
         assert result.title == (
-            "Filme.Exemplo.2024.1080p.WEB-DL.DUAL.AUDIO.PT-BR.ENG.x264\n"
-            "👥 84 • Dual Audio / PT-BR • 2.1 GB • Apache Torrent\n"
-            "PT-BR / ENG • WEB-DL • H.264 / x264"
+            "WEB-DL • H.264\n"
+            "👥 84 • 2.1 GB • Apache Torrent\n"
+            "Filme.Exemplo.2024.1080p.WEB-DL.DUAL.AUDIO.PT-BR.ENG.x264"
         )
 
     def test_name_title_serie_preservam_release_name_real(self):
@@ -178,11 +178,11 @@ class TestFormatarStream:
             has_play_url=True,
             stream_url="http://localhost/play/serie"
         )
-        assert result.name == "Tupi Stream • 720p • RD"
+        assert result.name == "Tupi Stream • EN • 720p • RD"
         assert result.title == (
-            "Serie.Exemplo.S01E02.720p.WEBRip.ENG.x264\n"
-            "👥 12 • Áudio: ENG • 1.4 GB • Comando Filmes • RD\n"
-            "WEBRip • H.264 / x264"
+            "WEBRip • H.264\n"
+            "👥 12 • 1.4 GB • Comando Filmes\n"
+            "Serie.Exemplo.S01E02.720p.WEBRip.ENG.x264"
         )
 
 

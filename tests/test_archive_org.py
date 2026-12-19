@@ -1,9 +1,11 @@
+import asyncio
 import hashlib
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from app.scrapers.archive_org import ArchiveOrgScraper
+from app.scrapers.archive_org import ArchiveOrgScraper, _main_video
 from app.scrapers.bencode import parse_torrent
 
 
@@ -76,7 +78,102 @@ class TestBencodeParseTorrent:
         assert top[b"announce"] == b"udp://x"
 
 
+@pytest.mark.parametrize("name", [
+    b"Sintel_Documentary_by_Ali.avi", b"filme.y4m.xz", b"trailer.MP4", b"filme.iso",
+])
+def test_recusa_extra_ou_formato_inadequado(name):
+    assert _main_video({b"files": [
+        {b"path": [b"clip.mp4"], b"length": 100},
+        {b"path": [name], b"length": 500},
+    ]}) is None
+
+
+def test_indice_original_do_video_em_subpasta():
+    info = {b"files": [
+        {b"path": [b"cover.jpg"], b"length": 100},
+        {b"path": [b"data", b"FILME.MKV"], b"length": 500},
+        {b"path": [b"extras.mp4"], b"length": 20},
+    ]}
+    assert _main_video(info) == (1, 500)
+
+
 class TestArchiveOrgScraper:
+    @pytest.mark.parametrize("partial", [True, False])
+    async def test_prazo_interno_preserva_prontos_e_cancela_pendentes(self, partial):
+        scraper = ArchiveOrgScraper()
+        scraper.SEARCH_SECONDS = .15
+        response = MagicMock()
+        response.json.return_value = {"response": {"docs": [
+            {"identifier": item, "title": "Sintel"} for item in ("rapido", "lento")
+        ]}}
+        closed = asyncio.Event()
+        ready = MagicMock()
+
+        async def extract(identifier, title):
+            if identifier == "rapido":
+                return ready if partial else None
+            try:
+                await asyncio.Event().wait()
+            finally:
+                closed.set()
+
+        try:
+            with (
+                patch.object(scraper, "_get", AsyncMock(return_value=response)),
+                patch.object(scraper, "_extrair_torrent", extract),
+            ):
+                results = await scraper.search("Sintel", "tt1727587", "movie")
+            assert closed.is_set()
+            assert results == ([ready] if partial else [])
+            assert bool(scraper.last_error) == (not partial)
+        finally:
+            await scraper.close()
+
+    async def test_filtra_torrent_e_licencas_com_url_completa(self):
+        scraper = ArchiveOrgScraper()
+        response = MagicMock()
+        response.json.return_value = {"response": {"docs": []}}
+        try:
+            with patch.object(scraper, "_get", AsyncMock(return_value=response)) as get:
+                assert await scraper.search('Filme "A"', "tt1254207", "movie") == []
+            params = parse_qs(urlsplit(get.await_args.args[0]).query)
+            query = params["q"][0]
+            assert r'title:("Filme \"A\"")' in query
+            assert 'format:"Archive BitTorrent"' in query
+            assert r'http\:\/\/creativecommons.org\/*' in query
+            assert r'https\:\/\/creativecommons.org\/*' in query
+            assert params["sort[]"] == ["downloads desc"]
+            assert scraper.last_error is None
+        finally:
+            await scraper.close()
+
+    @pytest.mark.parametrize("data", [
+        {"error": "[BACKEND_ERROR]", "response": {"docs": []}},
+        {"response": {"docs": None}},
+        [],
+    ])
+    async def test_erro_em_http_200_nao_conta_como_vazio(self, data):
+        scraper = ArchiveOrgScraper()
+        response = MagicMock()
+        response.json.return_value = data
+        try:
+            with patch.object(scraper, "_get", AsyncMock(return_value=response)):
+                assert await scraper.search("Filme", "tt1254207", "movie") == []
+            assert scraper.last_error
+        finally:
+            await scraper.close()
+
+    async def test_json_invalido_marca_erro(self):
+        scraper = ArchiveOrgScraper()
+        response = MagicMock()
+        response.json.side_effect = ValueError("JSON inválido")
+        try:
+            with patch.object(scraper, "_get", AsyncMock(return_value=response)):
+                assert await scraper.search("Filme", "tt1254207", "movie") == []
+            assert scraper.last_error
+        finally:
+            await scraper.close()
+
     @pytest.mark.asyncio
     async def test_filme_busca_e_monta_magnet_com_trackers(self):
         scraper = ArchiveOrgScraper()

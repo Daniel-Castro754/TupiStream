@@ -1,5 +1,8 @@
-from pydantic import BaseModel, Field, field_validator
+from typing import Self
 
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.audio import release_audio
 from app.info_hash import normalize_info_hash
 
 
@@ -10,12 +13,28 @@ class TorrentResult(BaseModel):
     info_hash: str  # hash do torrent, lowercase, sem espaço
     magnet: str  # link magnet completo
     quality: str  # ex: "1080p", "720p", "4K"
-    dubbed: bool  # True se dublado PT-BR
+    dubbed: bool = False  # a fonte identifica uma dublagem
     source: str  # nome da fonte, ex: "Apache Torrent"
     size: str | None = None
     seeders: int | None = None
     file_idx: int | None = None
     sources: list[str] = Field(default_factory=list)
+    audio_languages: list[str] = Field(default_factory=list)
+    dual_audio: bool = False
+    movie_language: str | None = None
+    media_tags: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def fill_release_info(self) -> Self:
+        # Essas fontes retornam título da obra, não o nome técnico do release.
+        if self.source not in ("YTS", "Internet Archive"):
+            languages, dual, dubbed = release_audio(self.title)
+            self.audio_languages = list(dict.fromkeys(self.audio_languages + languages))
+            self.dual_audio |= dual
+            self.dubbed |= dubbed
+        if self.dubbed and not self.audio_languages and not self.dual_audio:
+            self.audio_languages = ["pt-br"]
+        return self
 
     @field_validator("info_hash", mode="before")
     @classmethod

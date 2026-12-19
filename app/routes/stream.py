@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Path, Request, Response
 from fastapi.responses import RedirectResponse
 
+from app.audio import DEFAULT_AUDIO, AudioPreference
 from app.models.config import settings
 from app.scrapers.base import set_req_id
 from app.services.cache import CacheWriteError, cache
@@ -243,6 +244,7 @@ async def _get_selected_streams(
     request: Request,
     response: Response | None,
     include_p2p: bool,
+    preferred_audio: AudioPreference = DEFAULT_AUDIO,
 ) -> dict:
     selected = parse_selected_sources(source_ids)
     if response is not None and rd_token:
@@ -266,6 +268,7 @@ async def _get_selected_streams(
         season=season,
         episode=episode,
         selected_sources=selected,
+        preferred_audio=preferred_audio,
     )
     elapsed = (time.monotonic() - t0) * 1000
     logger.info(
@@ -276,15 +279,18 @@ async def _get_selected_streams(
     return {"streams": [stream.model_dump(exclude_none=True) for stream in streams]}
 
 
+@router.get("/audio/{preferred_audio}/sources/{source_ids}/stream/{type}/{id}.json")
 @router.get("/sources/{source_ids}/stream/{type}/{id}.json")
 async def get_streams_selected(
     source_ids: SourceIdsPath,
     type: ContentType,
     id: StreamIdPath,
     request: Request,
+    preferred_audio: AudioPreference = DEFAULT_AUDIO,
 ) -> dict:
     return await _get_selected_streams(
         source_ids=source_ids,
+        preferred_audio=preferred_audio,
         rd_token=None,
         content_type=type,
         stremio_id=id,

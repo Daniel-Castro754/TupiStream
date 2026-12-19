@@ -11,6 +11,7 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from app.audio import DEFAULT_AUDIO, LANGUAGE_NAMES, AudioPreference
 from app.models.config import settings
 from app.services.cache import cache
 
@@ -31,6 +32,7 @@ class PrivateConfiguration:
     rd_token: str
     include_p2p: bool
     source_ids: tuple[str, ...]
+    preferred_audio: AudioPreference = DEFAULT_AUDIO
 
 
 def _read_or_create_file_key(path_value: str) -> bytes:
@@ -70,6 +72,7 @@ class ConfigurationStore:
         rd_token: str,
         include_p2p: bool,
         source_ids: tuple[str, ...],
+        preferred_audio: AudioPreference = DEFAULT_AUDIO,
     ) -> str:
         config_id = secrets.token_urlsafe(24)
         plaintext = json.dumps(
@@ -77,6 +80,7 @@ class ConfigurationStore:
                 "rd_token": rd_token,
                 "include_p2p": include_p2p,
                 "source_ids": list(source_ids),
+                "preferred_audio": preferred_audio,
             },
             separators=(",", ":"),
         ).encode("utf-8")
@@ -103,6 +107,7 @@ class ConfigurationStore:
             rd_token = payload["rd_token"]
             include_p2p = payload["include_p2p"]
             source_ids = payload["source_ids"]
+            preferred_audio = payload.get("preferred_audio", DEFAULT_AUDIO)
         except (InvalidToken, UnicodeError, ValueError, KeyError, TypeError) as exc:
             raise ConfigurationCorruptError from exc
         if (
@@ -112,9 +117,11 @@ class ConfigurationStore:
             or not isinstance(source_ids, list)
             or not source_ids
             or not all(isinstance(item, str) for item in source_ids)
+            or not isinstance(preferred_audio, str)
+            or preferred_audio not in LANGUAGE_NAMES
         ):
             raise ConfigurationCorruptError
-        return PrivateConfiguration(rd_token, include_p2p, tuple(source_ids))
+        return PrivateConfiguration(rd_token, include_p2p, tuple(source_ids), preferred_audio)
 
 
 configuration_store = ConfigurationStore()

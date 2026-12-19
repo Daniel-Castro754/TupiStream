@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Path, Request, Response, status
 from pydantic import BaseModel, Field
 
+from app.audio import DEFAULT_AUDIO, AudioPreference
 from app.models.config import settings
 from app.routes.stream import (
     ContentType,
@@ -31,6 +32,7 @@ class CreateConfigurationRequest(BaseModel):
     rd_token: str = Field(min_length=1, max_length=256)
     include_p2p: bool = False
     source_ids: list[str] = Field(min_length=1, max_length=10)
+    preferred_audio: AudioPreference = DEFAULT_AUDIO
 
 
 class CreateConfigurationResponse(BaseModel):
@@ -69,6 +71,7 @@ async def create_configuration(
         rd_token=token,
         include_p2p=payload.include_p2p,
         source_ids=source_ids,
+        preferred_audio=payload.preferred_audio,
     )
     proteger_resposta_com_token(response)
     base_url = str(request.base_url).rstrip("/")
@@ -107,4 +110,5 @@ async def configured_streams(
         request=request,
         response=None,
         include_p2p=private.include_p2p,
+        preferred_audio=private.preferred_audio,
     )

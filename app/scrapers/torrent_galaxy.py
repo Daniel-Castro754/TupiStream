@@ -94,7 +94,6 @@ class TorrentGalaxyScraper(BaseScraper):
             info_hash=info_hash,
             magnet=magnet,
             quality=self._detectar_qualidade(titulo),
-            dubbed=self._detectar_dublado(titulo),
             source=self.name,
             size=self._extrair_tamanho(linha),
             seeders=seeders,
@@ -138,11 +137,3 @@ class TorrentGalaxyScraper(BaseScraper):
         if "480P" in titulo_upper:
             return "480p"
         return "Desconhecida"
-
-    def _detectar_dublado(self, titulo: str) -> bool:
-        """Detecta se o torrent é dublado PT-BR"""
-        titulo_upper = titulo.upper()
-        return any(
-            tag in titulo_upper
-            for tag in ["DUBLADO", "DUAL", "NACIONAL", "PT-BR"]
-        )

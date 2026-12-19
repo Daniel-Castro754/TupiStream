@@ -1,7 +1,10 @@
 import asyncio
 import logging
+import re
 from urllib.parse import quote
 
+from app.audio import release_audio
+from app.media_tags import release_quality, release_tags
 from app.models.config import settings
 from app.models.torrent import TorrentResult
 from app.scrapers.base import BaseScraper
@@ -9,6 +12,33 @@ from app.scrapers.bencode import parse_torrent
 from app.scrapers.relevance import normalize_release_title
 
 logger = logging.getLogger(__name__)
+
+_VIDEO_EXTENSIONS = (b".mp4", b".mkv", b".webm", b".avi", b".mov", b".m4v", b".ogv", b".mpeg", b".mpg")
+_EXTRA = re.compile(rb"(?:^|[^a-z0-9])(?:documentary|trailer|sample|making[._ -]?of|teaser)(?:[^a-z0-9]|$)")
+
+
+def _main_video(info: dict) -> tuple[int | None, int] | None:
+    """Recusa pacotes cujo maior arquivo seria um extra ou arquivo não reproduzível."""
+    if not isinstance(info, dict):
+        return None
+    files = info.get(b"files")
+    if files is None:
+        idx, name, length = None, info.get(b"name"), info.get(b"length")
+    else:
+        if not isinstance(files, list) or not files:
+            return None
+        if any(not isinstance(f, dict) or not isinstance(f.get(b"length"), int) for f in files):
+            return None
+        idx = max(range(len(files)), key=lambda i: files[i][b"length"])
+        path = files[idx].get(b"path")
+        if not isinstance(path, list) or not path:
+            return None
+        name, length = path[-1], files[idx][b"length"]
+    if not isinstance(name, bytes) or not isinstance(length, int) or length <= 0:
+        return None
+    if not name.lower().endswith(_VIDEO_EXTENSIONS) or _EXTRA.search(name.lower()):
+        return None
+    return idx, length
 
 
 class ArchiveOrgScraper(BaseScraper):
@@ -46,6 +76,7 @@ class ArchiveOrgScraper(BaseScraper):
     # então aumentar isso não multiplica o tempo de resposta.
     MAX_CANDIDATES = 8
     MAX_CONCURRENT_TORRENT_FETCHES = 4
+    SEARCH_SECONDS = 7.0
 
     async def search(
         self,
@@ -61,18 +92,26 @@ class ArchiveOrgScraper(BaseScraper):
         resultados: list[TorrentResult] = []
         if type != "movie":
             return resultados
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + min(self.SEARCH_SECONDS, settings.SCRAPER_TIMEOUT_SECONDS)
 
         # O Archive não é uma fonte adequada para lançamentos comerciais.
         # Restringimos a busca a obras antigas ou explicitamente licenciadas,
         # em vez de devolver qualquer upload cujo título contenha a consulta.
+        # O índice inclui o esquema da URL. O prefixo sem http(s) não
+        # encontra as licenças CC. As barras têm de ser escapadas no Lucene.
+        escaped_title = query.replace("\\", "\\\\").replace('"', '\\"')
         search_query = (
-            f'title:("{query}") AND mediatype:(movies) AND '
-            '(year:[* TO 1930] OR licenseurl:(creativecommons.org*))'
+            f'title:("{escaped_title}") AND mediatype:(movies) AND '
+            'format:"Archive BitTorrent" AND '
+            r'(year:[* TO 1930] OR licenseurl:(http\:\/\/creativecommons.org\/* '
+            r'OR https\:\/\/creativecommons.org\/*))'
         )
         search_url = (
             f"{self.base_url}/advancedsearch.php"
-            f"?q={quote(search_query)}"
+            f"?q={quote(search_query, safe='')}"
             "&fl[]=identifier&fl[]=title&fl[]=year&fl[]=licenseurl"
+            "&sort[]=downloads%20desc"
             f"&rows={self.MAX_CANDIDATES}&page=1&output=json"
         )
         response = await self._get(search_url)
@@ -81,11 +120,18 @@ class ArchiveOrgScraper(BaseScraper):
 
         try:
             data = response.json()
-        except Exception as e:
-            logger.error(f"[{self.name}] Erro ao parsear busca: {e}")
+        except ValueError:
+            self.last_error = "Resposta JSON inválida do Internet Archive"
+            logger.warning(f"[{self.name}] {self.last_error}")
             return resultados
 
-        docs = data.get("response", {}).get("docs", [])
+        # A API também sinaliza erros de consulta com status HTTP 200.
+        payload = data.get("response") if isinstance(data, dict) and not data.get("error") else None
+        docs = payload.get("docs") if isinstance(payload, dict) else None
+        if not isinstance(docs, list):
+            self.last_error = "Consulta ao Internet Archive sem lista de documentos"
+            logger.warning(f"[{self.name}] {self.last_error}")
+            return resultados
         candidatos: list[tuple[str, str]] = []
         rejeitados = 0
         for doc in docs[: self.MAX_CANDIDATES]:
@@ -114,10 +160,22 @@ class ArchiveOrgScraper(BaseScraper):
                     logger.error(f"[{self.name}] Erro ao processar {identifier}: {e}")
                     return None
 
-        torrents_brutos = await asyncio.gather(
-            *[_extrair_com_limite(identifier, titulo) for identifier, titulo in candidatos]
-        )
-        resultados = [t for t in torrents_brutos if t is not None]
+        if not candidatos:
+            return []
+
+        # Não perder os resultados prontos se um CDN demorar. Cancelamento
+        # externo continua propagado e nenhum download fica em segundo plano.
+        tasks = [asyncio.create_task(_extrair_com_limite(i, t)) for i, t in candidatos]
+        try:
+            done, pending = await asyncio.wait(tasks, timeout=max(0.0, deadline - loop.time()))
+            resultados = [t for task in tasks if task in done and (t := task.result()) is not None]
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        if pending and not resultados:
+            self.last_error = "Prazo esgotado ao obter metadados dos torrents"
 
         logger.info(
             f"[{self.name}] Encontrados {len(resultados)} itens para '{query}' "
@@ -148,6 +206,14 @@ class ArchiveOrgScraper(BaseScraper):
         if not info_hash:
             return None
 
+        principal = _main_video(top.get(b"info"))
+        if principal is None:
+            return None
+        file_idx, length = principal
+        info = top[b"info"]
+        name = info[b"name"] if file_idx is None else info[b"files"][file_idx][b"path"][-1]
+        filename = name.decode("utf-8", "replace")
+        languages, dual, dubbed = release_audio(filename)
         trackers = self._extrair_trackers(top)
         magnet = self._montar_magnet(info_hash, titulo, trackers)
 
@@ -155,10 +221,14 @@ class ArchiveOrgScraper(BaseScraper):
             title=f"{titulo} [Internet Archive]",
             info_hash=info_hash,
             magnet=magnet,
-            quality="Desconhecida",
-            dubbed=False,
+            quality=release_quality(filename) or release_quality(titulo) or "Desconhecida",
+            audio_languages=languages,
+            dual_audio=dual,
+            dubbed=dubbed,
+            media_tags=release_tags(filename),
             source=self.name,
-            size=None,
+            file_idx=file_idx,
+            size=f"{length / (1024 ** 2):.1f} MiB",
             seeders=None,
         )
 

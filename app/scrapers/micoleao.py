@@ -151,7 +151,6 @@ class MicoLeaoScraper(BaseScraper):
 
         # Detecta qualidade e dublado
         quality = self._detectar_qualidade(titulo)
-        dubbed = self._detectar_dublado(titulo)
         size = self._extrair_tamanho(soup)
 
         return TorrentResult(
@@ -159,7 +158,6 @@ class MicoLeaoScraper(BaseScraper):
             info_hash=info_hash,
             magnet=magnet,
             quality=quality,
-            dubbed=dubbed,
             source=self.name,
             size=size,
             seeders=None,
@@ -177,14 +175,6 @@ class MicoLeaoScraper(BaseScraper):
         if "480P" in titulo_upper:
             return "480p"
         return "Desconhecida"
-
-    def _detectar_dublado(self, titulo: str) -> bool:
-        """Detecta se o torrent é dublado PT-BR"""
-        titulo_upper = titulo.upper()
-        return any(
-            tag in titulo_upper
-            for tag in ["DUBLADO", "DUAL ÁUDIO", "DUAL AUDIO", "DUAL", "NACIONAL", "PORTUGUES", "PORTUGUESE", "PT-BR"]
-        )
 
     def _extrair_tamanho(self, soup: BeautifulSoup) -> str | None:
         """Tenta extrair o tamanho do arquivo da página"""
