@@ -15,6 +15,7 @@ from app.routes.stream import (
     proteger_resposta_com_token,
 )
 from app.services.configuration_store import (
+    MAX_ADDON_URLS,
     MAX_MEGA_LINKS,
     ConfigurationCorruptError,
     ConfigurationNotFoundError,
@@ -24,6 +25,7 @@ from app.services.configuration_store import (
 from app.services.google_drive import google_drive_auth
 from app.services.mega import MegaError, parse_folder_link
 from app.services.stream_aggregator import ALL_SOURCE_IDS, ordered_source_ids
+from app.services.user_addons import AddonError, parse_addon_url
 
 router = APIRouter()
 ConfigurationIdPath = Annotated[
@@ -39,6 +41,8 @@ class CreateConfigurationRequest(BaseModel):
     )
     # Links de pastas compartilhadas do Mega (a chave de leitura vai dentro do link).
     mega_links: list[str] = Field(default_factory=list, max_length=MAX_MEGA_LINKS)
+    # URLs de instalação de addons Stremio do usuário (a chave dele vai dentro da URL).
+    addon_urls: list[str] = Field(default_factory=list, max_length=MAX_ADDON_URLS)
     include_p2p: bool = False
     source_ids: list[str] = Field(min_length=1, max_length=len(ALL_SOURCE_IDS))
     preferred_audio: AudioPreference = DEFAULT_AUDIO
@@ -80,6 +84,25 @@ def _validated_mega_links(raw: list[str]) -> tuple[str, ...]:
     return tuple(unique.values())
 
 
+def _validated_addon_urls(raw: list[str]) -> tuple[str, ...]:
+    """URLs normalizadas (stremio:// vira https://) e sem repetição; nunca ecoa a URL."""
+    cleaned = [url.strip() for url in raw if url.strip()]
+    if not cleaned:
+        return ()
+    if not settings.ENABLE_USER_ADDONS:
+        raise HTTPException(
+            status_code=422, detail="Addons próprios não estão habilitados neste servidor."
+        )
+    unique: dict[str, str] = {}
+    for url in cleaned:
+        try:
+            ref = parse_addon_url(url)
+        except AddonError as exc:
+            raise HTTPException(status_code=422, detail=exc.message) from None
+        unique.setdefault(ref.fingerprint, "https://" + url.split("://", 1)[1])
+    return tuple(unique.values())
+
+
 @router.post(
     "/api/configurations",
     response_model=CreateConfigurationResponse,
@@ -90,7 +113,8 @@ async def create_configuration(
 ) -> CreateConfigurationResponse:
     token = payload.rd_token.strip()
     mega_links = _validated_mega_links(payload.mega_links)
-    if not token and not payload.drive_connection_id and not mega_links:
+    addon_urls = _validated_addon_urls(payload.addon_urls)
+    if not token and not payload.drive_connection_id and not mega_links and not addon_urls:
         raise HTTPException(status_code=422, detail="Token Real-Debrid vazio.")
     if payload.drive_connection_id:
         connection = await google_drive_auth.status(payload.drive_connection_id)
@@ -108,6 +132,7 @@ async def create_configuration(
         preferred_audio=payload.preferred_audio,
         drive_connection_id=payload.drive_connection_id,
         mega_links=mega_links,
+        addon_urls=addon_urls,
     )
     proteger_resposta_com_token(response)
     base_url = str(request.base_url).rstrip("/")
@@ -149,4 +174,5 @@ async def configured_streams(
         preferred_audio=private.preferred_audio,
         drive_connection_id=private.drive_connection_id,
         mega_links=private.mega_links,
+        addon_urls=private.addon_urls,
     )

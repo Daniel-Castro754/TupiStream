@@ -20,6 +20,7 @@ CONFIG_CACHE_PREFIX = "configuration:v1:"
 
 
 MAX_MEGA_LINKS = 3
+MAX_ADDON_URLS = 5
 
 
 class ConfigurationNotFoundError(LookupError):
@@ -40,6 +41,8 @@ class PrivateConfiguration:
     # Links de pastas compartilhadas do Mega. Cada link contém a chave de leitura,
     # então só existem aqui, cifrados.
     mega_links: tuple[str, ...] = ()
+    # URLs de instalação de addons Stremio do usuário (trazem as chaves dele).
+    addon_urls: tuple[str, ...] = ()
 
 
 def _read_or_create_file_key(path_value: str) -> bytes:
@@ -99,6 +102,7 @@ class ConfigurationStore:
         preferred_audio: AudioPreference = DEFAULT_AUDIO,
         drive_connection_id: str | None = None,
         mega_links: tuple[str, ...] = (),
+        addon_urls: tuple[str, ...] = (),
     ) -> str:
         config_id = secrets.token_urlsafe(24)
         data = {
@@ -111,6 +115,8 @@ class ConfigurationStore:
             data["drive_connection_id"] = drive_connection_id
         if mega_links:
             data["mega_links"] = list(mega_links)
+        if addon_urls:
+            data["addon_urls"] = list(addon_urls)
         ciphertext = seal_json(data)
         await cache.set(
             CONFIG_CACHE_PREFIX + config_id,
@@ -137,10 +143,17 @@ class ConfigurationStore:
             preferred_audio = payload.get("preferred_audio", DEFAULT_AUDIO)
             drive_connection_id = payload.get("drive_connection_id")
             mega_links = payload.get("mega_links", [])
+            addon_urls = payload.get("addon_urls", [])
         except (InvalidToken, UnicodeError, ValueError, KeyError, TypeError) as exc:
             raise ConfigurationCorruptError from exc
         if drive_connection_id is not None and (
             not isinstance(drive_connection_id, str) or not CONFIG_ID_RE.fullmatch(drive_connection_id)
+        ):
+            raise ConfigurationCorruptError
+        if not (
+            isinstance(addon_urls, list)
+            and len(addon_urls) <= MAX_ADDON_URLS
+            and all(isinstance(url, str) and len(url) <= 600 for url in addon_urls)
         ):
             raise ConfigurationCorruptError
         if not (
@@ -151,7 +164,7 @@ class ConfigurationStore:
             raise ConfigurationCorruptError
         if (
             not isinstance(rd_token, str)
-            or (not rd_token and not drive_connection_id and not mega_links)
+            or (not rd_token and not drive_connection_id and not mega_links and not addon_urls)
             or not isinstance(include_p2p, bool)
             or not isinstance(source_ids, list)
             or not source_ids
@@ -167,6 +180,7 @@ class ConfigurationStore:
             preferred_audio,
             drive_connection_id,
             tuple(mega_links),
+            tuple(addon_urls),
         )
 
 

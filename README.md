@@ -128,6 +128,36 @@ mesmo da biblioteca do Drive, e os vídeos aparecem no topo como "Minha bibliote
 - Para revogar o acesso, pare de compartilhar a pasta no Mega. As configurações já
   instaladas continuam existindo, mas deixam de achar ou tocar qualquer arquivo.
 
+### Meus addons Stremio (sua URL de instalação, cifrada)
+
+Vários addons brasileiros só funcionam com a **sua** chave de debrid ou com o **seu**
+Jackett/Prowlarr dentro da URL de instalação, então não dá para embuti-los de forma
+pública. Por isso você pode colar a URL de instalação de addons que já usa, e o
+Tupi Stream consulta cada um e junta os resultados no topo da lista.
+
+Status das fontes que costumam ser pedidas:
+
+| Fonte | Situação |
+|---|---|
+| Brazuca Torrents | Já embutida (`ENABLE_BRAZUCA`). |
+| IndexaBR · Debrid, ProwJack, Intelligent Debrid Search / DebridBR | Cole a sua URL de instalação (precisam da sua chave de debrid ou do seu Jackett). |
+| Brasil RD, FrostStream, PopPlay | Não foi possível identificar um addon público; se tiver a URL de instalação, funciona do mesmo jeito. |
+
+Qualquer addon Stremio com recurso `stream` serve. Habilite no servidor com
+`ENABLE_USER_ADDONS=true`; em `/configure`, cole até 5 URLs (aceita `stremio://`) e use
+**Verificar addons**. Os resultados aparecem depois dos arquivos do Drive/Mega.
+
+- A URL contém suas chaves, então é tratada como segredo: fica cifrada na configuração
+  privada, nunca aparece na URL instalada, em logs ou em erros (os logs de rede do
+  `httpx` são suprimidos durante essas chamadas).
+- Proteção contra SSRF: só `https`, porta 443, nome de domínio público (sem IP, sem
+  `.local`/`.internal`), todos os IPs resolvidos devem ser públicos, a conexão vai ao IP
+  validado, redirecionamentos não são seguidos, resposta limitada a 1 MB.
+- Aceitamos links `infoHash` e `url` https. Dicas `proxyHeaders` são descartadas.
+  No máximo 15 streams por addon; resultados ficam 3 minutos em memória.
+- `USER_ADDON_TIMEOUT_SECONDS` (padrão 4) limita cada consulta.
+- Não foi validado contra addons reais neste ambiente: teste com a sua URL em `/configure`.
+
 ### Como priorizar áudio em português brasileiro
 
 1. Abra a página `/configure` da instância e selecione **Português (Brasil)** na preferência de áudio. O Stremio não envia a preferência do player na consulta do addon.
