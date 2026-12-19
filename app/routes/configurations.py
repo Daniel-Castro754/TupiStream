@@ -20,6 +20,7 @@ from app.services.configuration_store import (
     PrivateConfiguration,
     configuration_store,
 )
+from app.services.google_drive import google_drive_auth
 from app.services.stream_aggregator import ALL_SOURCE_IDS, ordered_source_ids
 
 router = APIRouter()
@@ -29,7 +30,11 @@ ConfigurationIdPath = Annotated[
 
 
 class CreateConfigurationRequest(BaseModel):
-    rd_token: str = Field(min_length=1, max_length=256)
+    # Pode ficar vazio quando há uma conexão com o Drive (biblioteca pessoal).
+    rd_token: str = Field(default="", max_length=256)
+    drive_connection_id: str | None = Field(
+        default=None, min_length=32, max_length=32, pattern=r"^[A-Za-z0-9_-]+$"
+    )
     include_p2p: bool = False
     source_ids: list[str] = Field(min_length=1, max_length=len(ALL_SOURCE_IDS))
     preferred_audio: AudioPreference = DEFAULT_AUDIO
@@ -63,8 +68,15 @@ async def create_configuration(
     payload: CreateConfigurationRequest, request: Request, response: Response
 ) -> CreateConfigurationResponse:
     token = payload.rd_token.strip()
-    if not token:
+    if not token and not payload.drive_connection_id:
         raise HTTPException(status_code=422, detail="Token Real-Debrid vazio.")
+    if payload.drive_connection_id:
+        connection = await google_drive_auth.status(payload.drive_connection_id)
+        if not connection["connected"]:
+            raise HTTPException(
+                status_code=422,
+                detail="Conexão com o Google inexistente ou expirada. Conecte de novo.",
+            )
     selected = parse_selected_sources(",".join(payload.source_ids))
     source_ids = tuple(ordered_source_ids(selected))
     config_id = await configuration_store.create(
@@ -72,6 +84,7 @@ async def create_configuration(
         include_p2p=payload.include_p2p,
         source_ids=source_ids,
         preferred_audio=payload.preferred_audio,
+        drive_connection_id=payload.drive_connection_id,
     )
     proteger_resposta_com_token(response)
     base_url = str(request.base_url).rstrip("/")

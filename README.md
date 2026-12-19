@@ -51,6 +51,29 @@ Estas fontes entregam o vídeo por HTTPS e tocam direto no Stremio, sem Real-Deb
 
 Para não confundir refilmagens com o original, essas fontes só mostram um vídeo quando o título é idêntico **e** o ano confere (tolerância de um ano). Sem o ano do filme, não mostram nada. Domínio público varia por país: confira se a obra é livre onde você está. As opções de vídeo direto aparecem depois dos torrents e não ocupam o lugar deles.
 
+### Minha biblioteca (Google Drive) — etapa 1: conexão
+
+Quem hospeda o servidor pode habilitar o login com o Google para, nas próximas
+etapas, buscar filmes e séries **dos próprios arquivos** do usuário no Drive.
+Nesta etapa só a conexão existe: a busca e a reprodução ainda não estão ativas.
+
+Para habilitar:
+
+1. No Google Cloud, crie um projeto e um cliente OAuth do tipo **Aplicativo da Web**.
+2. Em URIs de redirecionamento autorizados, adicione `{BASE_URL}/oauth/google/callback`.
+3. Ative a API do Google Drive e use o escopo `drive.readonly` (somente leitura).
+4. Defina `ENABLE_GOOGLE_DRIVE=true`, `GOOGLE_OAUTH_CLIENT_ID` e `GOOGLE_OAUTH_CLIENT_SECRET`.
+
+Pontos de atenção (confirme na documentação atual do Google):
+
+- `drive.readonly` é um escopo restrito: enquanto o app estiver em modo de teste,
+  o Google mostra o aviso de "app não verificado" e limita o número de usuários de teste.
+- Em modo de teste, o token de renovação costuma expirar em 7 dias; a pessoa precisa
+  conectar de novo. A verificação do app remove essa limitação.
+- Guardamos apenas o token de renovação, cifrado com a chave de `CONFIG_ENCRYPTION_KEY`.
+  A senha nunca passa pelo servidor. O ID da conexão não vai na URL do manifest nem em logs.
+- Em `/configure`, o botão **Desconectar** revoga o acesso no Google e apaga o registro.
+
 ### Como priorizar áudio em português brasileiro
 
 1. Abra a página `/configure` da instância e selecione **Português (Brasil)** na preferência de áudio. O Stremio não envia a preferência do player na consulta do addon.

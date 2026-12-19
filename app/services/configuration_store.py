@@ -29,10 +29,11 @@ class ConfigurationCorruptError(RuntimeError):
 
 @dataclass(frozen=True)
 class PrivateConfiguration:
-    rd_token: str
+    rd_token: str  # vazio quando a configuração só usa a biblioteca do Drive
     include_p2p: bool
     source_ids: tuple[str, ...]
     preferred_audio: AudioPreference = DEFAULT_AUDIO
+    drive_connection_id: str | None = None
 
 
 def _read_or_create_file_key(path_value: str) -> bytes:
@@ -65,6 +66,23 @@ def _fernet() -> Fernet:
         ) from exc
 
 
+def seal_json(payload: dict) -> str:
+    """Cifra um dicionário JSON com a chave do servidor (Fernet)."""
+    plaintext = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    return _fernet().encrypt(plaintext).decode("ascii")
+
+
+def open_json(ciphertext: str) -> dict:
+    """Decifra o que `seal_json` produziu; levanta ConfigurationCorruptError."""
+    try:
+        payload = json.loads(_fernet().decrypt(ciphertext.encode("ascii")))
+    except (InvalidToken, UnicodeError, ValueError, TypeError) as exc:
+        raise ConfigurationCorruptError from exc
+    if not isinstance(payload, dict):
+        raise ConfigurationCorruptError
+    return payload
+
+
 class ConfigurationStore:
     async def create(
         self,
@@ -73,18 +91,18 @@ class ConfigurationStore:
         include_p2p: bool,
         source_ids: tuple[str, ...],
         preferred_audio: AudioPreference = DEFAULT_AUDIO,
+        drive_connection_id: str | None = None,
     ) -> str:
         config_id = secrets.token_urlsafe(24)
-        plaintext = json.dumps(
-            {
-                "rd_token": rd_token,
-                "include_p2p": include_p2p,
-                "source_ids": list(source_ids),
-                "preferred_audio": preferred_audio,
-            },
-            separators=(",", ":"),
-        ).encode("utf-8")
-        ciphertext = _fernet().encrypt(plaintext).decode("ascii")
+        data = {
+            "rd_token": rd_token,
+            "include_p2p": include_p2p,
+            "source_ids": list(source_ids),
+            "preferred_audio": preferred_audio,
+        }
+        if drive_connection_id:
+            data["drive_connection_id"] = drive_connection_id
+        ciphertext = seal_json(data)
         await cache.set(
             CONFIG_CACHE_PREFIX + config_id,
             {"version": 1, "ciphertext": ciphertext},
@@ -108,11 +126,16 @@ class ConfigurationStore:
             include_p2p = payload["include_p2p"]
             source_ids = payload["source_ids"]
             preferred_audio = payload.get("preferred_audio", DEFAULT_AUDIO)
+            drive_connection_id = payload.get("drive_connection_id")
         except (InvalidToken, UnicodeError, ValueError, KeyError, TypeError) as exc:
             raise ConfigurationCorruptError from exc
+        if drive_connection_id is not None and (
+            not isinstance(drive_connection_id, str) or not CONFIG_ID_RE.fullmatch(drive_connection_id)
+        ):
+            raise ConfigurationCorruptError
         if (
             not isinstance(rd_token, str)
-            or not rd_token
+            or (not rd_token and not drive_connection_id)
             or not isinstance(include_p2p, bool)
             or not isinstance(source_ids, list)
             or not source_ids
@@ -121,7 +144,9 @@ class ConfigurationStore:
             or preferred_audio not in LANGUAGE_NAMES
         ):
             raise ConfigurationCorruptError
-        return PrivateConfiguration(rd_token, include_p2p, tuple(source_ids), preferred_audio)
+        return PrivateConfiguration(
+            rd_token, include_p2p, tuple(source_ids), preferred_audio, drive_connection_id
+        )
 
 
 configuration_store = ConfigurationStore()

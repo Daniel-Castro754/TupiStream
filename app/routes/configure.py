@@ -3,6 +3,7 @@ from fastapi.responses import HTMLResponse
 
 from app.audio import DEFAULT_AUDIO, LANGUAGE_NAMES
 from app.models.config import settings
+from app.services.google_drive import google_drive_auth
 from app.services.stream_aggregator import ALL_REGISTRY, SOURCE_ID_BY_FLAG
 
 router = APIRouter()
@@ -187,6 +188,24 @@ def _render_source_picker(entries: list[dict[str, str]]) -> str:
   </div>"""
 
 
+DRIVE_SECTION_HTML = """
+    <div class="form-group" id="drive-card">
+      <label>Minha biblioteca (Google Drive) <small>(etapa 1: conexao)</small></label>
+      <p class="security-note" id="drive-status">Nao conectado.</p>
+      <div class="btn-group">
+        <a class="btn btn-secondary" id="drive-connect" href="/oauth/google/start">Conectar Google Drive</a>
+        <button class="btn btn-secondary" id="drive-disconnect" type="button" hidden>Desconectar</button>
+      </div>
+      <p class="security-note">
+        Pede acesso somente leitura aos seus arquivos. Guardamos apenas o token de
+        renovacao, criptografado; nunca a sua senha. Voce pode desconectar aqui ou em
+        myaccount.google.com/permissions. Nesta etapa so a conexao fica pronta: a busca
+        nos seus arquivos chega na proxima.
+      </p>
+    </div>
+"""
+
+
 def _build_config_html() -> str:
     """Monta a página de configuração com fontes disponíveis e bloqueadas."""
     enabled_entries, disabled_entries = _get_scraper_entries()
@@ -196,7 +215,8 @@ def _build_config_html() -> str:
         for code, name in LANGUAGE_NAMES.items()
     )
     return (CONFIG_HTML_TEMPLATE.replace("__SCRAPER_SECTIONS__", sections_html)
-            .replace("__AUDIO_OPTIONS__", options))
+            .replace("__AUDIO_OPTIONS__", options)
+            .replace("__DRIVE_SECTION__", DRIVE_SECTION_HTML if google_drive_auth.is_configured() else ""))
 
 
 @router.get("/configure", response_class=HTMLResponse)
@@ -603,6 +623,7 @@ CONFIG_HTML_TEMPLATE = """\
       </p>
     </div>
 
+__DRIVE_SECTION__
     <div class="mode-option">
       <label class="checkbox-row" for="include-p2p">
         <input type="checkbox" id="include-p2p">
@@ -672,6 +693,57 @@ __SCRAPER_SECTIONS__
   var manifestUrl = '';
 
   var generateButton = document.getElementById('btn-generate');
+  var driveCard = document.getElementById('drive-card');
+  var driveStatus = document.getElementById('drive-status');
+  var driveConnect = document.getElementById('drive-connect');
+  var driveDisconnect = document.getElementById('drive-disconnect');
+  var driveId = '';
+
+  function driveRender(info) {
+    if (!driveCard) { return; }
+    if (info && info.connected) {
+      driveStatus.textContent = 'Conectado' + (info.email ? ' como ' + info.email : '') + '.';
+      driveConnect.hidden = true;
+      driveDisconnect.hidden = false;
+    } else {
+      driveId = '';
+      try { sessionStorage.removeItem('tupi-drive'); } catch (e) {}
+      driveStatus.textContent = 'Nao conectado.';
+      driveConnect.hidden = false;
+      driveDisconnect.hidden = true;
+    }
+  }
+  async function driveCall(path) {
+    var response = await fetch(path, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({connection_id: driveId})
+    });
+    if (!response.ok) { throw new Error('drive'); }
+    return response.json();
+  }
+  if (driveCard) {
+    // O retorno do Google traz o ID no fragmento (#drive=...). Guarda e limpa a URL.
+    var hashMatch = /^#drive=([A-Za-z0-9_-]{32})$/.exec(window.location.hash);
+    try {
+      if (hashMatch) {
+        sessionStorage.setItem('tupi-drive', hashMatch[1]);
+        history.replaceState(null, '', window.location.pathname);
+      }
+      driveId = sessionStorage.getItem('tupi-drive') || '';
+    } catch (e) {
+      driveId = hashMatch ? hashMatch[1] : '';
+    }
+    if (driveId) {
+      driveCall('/api/drive/status').then(driveRender).catch(function() { driveRender(null); });
+    }
+    driveDisconnect.addEventListener('click', async function() {
+      try { await driveCall('/api/drive/disconnect'); } catch (e) {}
+      driveRender(null);
+      clearManifest();
+    });
+  }
+
   function clearManifest() {
     resultArea.classList.remove('visible');
     manifestUrl = '';
@@ -695,7 +767,7 @@ __SCRAPER_SECTIONS__
       return;
     }
 
-    if (!token) {
+    if (!token && !driveId) {
       var sourcePrefix = '/sources/' + selectedSources.join(',');
       var audioPrefix = '/audio/' + language;
       manifestUrl = baseUrl + audioPrefix + sourcePrefix + '/manifest.json';
@@ -708,6 +780,7 @@ __SCRAPER_SECTIONS__
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
             rd_token: token,
+            drive_connection_id: driveId || null,
             include_p2p: includeP2PInput.checked,
             preferred_audio: language,
             source_ids: selectedSources

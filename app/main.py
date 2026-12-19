@@ -13,6 +13,7 @@ from app.manifest import get_manifest
 from app.models.config import settings
 from app.routes.configurations import router as configurations_router
 from app.routes.configure import router as configure_router
+from app.routes.drive_auth import router as drive_auth_router
 from app.routes.stream import (
     SourceIdsPath,
     aggregator,
@@ -102,6 +103,7 @@ app.add_middleware(
 # Inclui as rotas
 app.include_router(configure_router)
 app.include_router(configurations_router)
+app.include_router(drive_auth_router)
 app.include_router(stream_router)
 
 

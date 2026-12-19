@@ -101,6 +101,14 @@ class Settings(BaseSettings):
     TMDB_ACCESS_TOKEN: str = ""
     TMDB_WATCH_REGION: str = "BR"
 
+    # Minha biblioteca (Google Drive). Desligada por padrão: a etapa de login
+    # existe, mas a busca nos arquivos ainda não. O administrador cria o
+    # cliente OAuth no Google Cloud; o redirect autorizado é
+    # {BASE_URL}/oauth/google/callback.
+    ENABLE_GOOGLE_DRIVE: bool = False
+    GOOGLE_OAUTH_CLIENT_ID: str = ""
+    GOOGLE_OAUTH_CLIENT_SECRET: str = ""
+
     # Todas as fontes ficam disponíveis na instalação padrão. As fontes
     # instáveis continuam protegidas pelo circuit breaker do agregador.
     ENABLE_HDR_TORRENT: bool = True
