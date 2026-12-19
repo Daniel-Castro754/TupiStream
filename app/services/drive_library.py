@@ -226,16 +226,16 @@ def match_library(
     return [m.entry for m in matches]
 
 
-def to_result(entry: DriveFile, play_url: str | None = None) -> DirectResult | None:
-    """Opção do Stremio: toca pelo servidor (`play_url`) ou, sem ela, abre no Drive."""
-    if not _FILE_ID_RE.fullmatch(entry.id):
-        return None
+def library_result(
+    entry: DriveFile, target: str, kind: str, provider: str
+) -> DirectResult:
+    """Opção do Stremio para um arquivo da biblioteca pessoal (Drive ou Mega)."""
     languages, _dual, dubbed = release_audio(entry.name)
     return DirectResult(
-        kind="url" if play_url else "external",
-        target=play_url or f"https://drive.google.com/file/d/{entry.id}/view",
+        kind=kind,
+        target=target,
         title=_EXTENSION.sub("", entry.name)[:200],
-        source=f"Google Drive · {entry.folders[0]}" if entry.folders else "Google Drive",
+        source=f"{provider} · {entry.folders[0]}" if entry.folders else provider,
         quality=_quality_of(entry),
         size=_format_size(entry.size),
         license=LIBRARY_LABEL,
@@ -244,12 +244,23 @@ def to_result(entry: DriveFile, play_url: str | None = None) -> DirectResult | N
     )
 
 
+def to_result(entry: DriveFile, play_url: str | None = None) -> DirectResult | None:
+    """Opção do Stremio: toca pelo servidor (`play_url`) ou, sem ela, abre no Drive."""
+    if not _FILE_ID_RE.fullmatch(entry.id):
+        return None
+    if play_url:
+        return library_result(entry, play_url, "url", "Google Drive")
+    return library_result(
+        entry, f"https://drive.google.com/file/d/{entry.id}/view", "external", "Google Drive"
+    )
+
+
 _WEB_READY = (".mp4", ".m4v", ".webm")
 
 
-def playback_hints(entry: DriveFile) -> dict:
+def playback_hints(entry: DriveFile, binge: str = "tupi-drive") -> dict:
     """Dicas do Stremio para o arquivo: formatos além de MP4/WebM não tocam no navegador."""
-    hints: dict = {"bingeGroup": "tupi-drive", "filename": entry.name[:255]}
+    hints: dict = {"bingeGroup": binge, "filename": entry.name[:255]}
     if entry.size:
         hints["videoSize"] = entry.size
     if not entry.name.lower().endswith(_WEB_READY):
@@ -417,5 +428,5 @@ drive_library = DriveLibrary()
 
 __all__ = [
     "DriveFile", "DriveLibrary", "DriveLibraryError", "drive_library",
-    "match_library", "playback_hints", "to_result",
+    "library_result", "match_library", "playback_hints", "to_result",
 ]

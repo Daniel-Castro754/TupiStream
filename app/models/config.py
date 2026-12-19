@@ -111,6 +111,10 @@ class Settings(BaseSettings):
     # Reprodução da biblioteca: o servidor repassa os bytes do Drive ao player.
     DRIVE_MAX_CONCURRENT_STREAMS: int = 6
     DRIVE_PLAY_LINK_TTL_SECONDS: int = 12 * 3600
+    # Pastas compartilhadas do Mega (link de leitura, sem login). Decifrar o
+    # vídeo usa CPU do servidor, então o limite padrão é menor que o do Drive.
+    ENABLE_MEGA: bool = False
+    MEGA_MAX_CONCURRENT_STREAMS: int = 4
 
     # Todas as fontes ficam disponíveis na instalação padrão. As fontes
     # instáveis continuam protegidas pelo circuit breaker do agregador.

@@ -101,6 +101,33 @@ Pontos de atenção (confirme na documentação atual do Google):
   A senha nunca passa pelo servidor. O ID da conexão não vai na URL do manifest nem em logs.
 - Em `/configure`, o botão **Desconectar** revoga o acesso no Google e apaga o registro.
 
+### Pastas do Mega (somente leitura, sem login)
+
+O Mega não oferece login por OAuth para terceiros, e este addon **não pede nem guarda sua
+senha**. Em vez disso, use um **link de pasta compartilhada**: no Mega, clique com o
+botão direito na pasta → *Obter link* e copie o link da pasta (formato
+`https://mega.nz/folder/ID#CHAVE`). O link dá leitura só daquela pasta e nada mais.
+Use apenas pastas suas.
+
+Habilite no servidor com `ENABLE_MEGA=true`; em `/configure`, cole até 3 links e use
+**Verificar links** para ver quantos vídeos cada pasta tem. O casamento de nomes é o
+mesmo da biblioteca do Drive, e os vídeos aparecem no topo como "Minha biblioteca".
+
+- O link contém a chave de leitura, então é tratado como segredo: fica cifrado na
+  configuração privada, nunca aparece na URL instalada, em logs ou em respostas de erro.
+- O Stremio recebe `{BASE_URL}/mega/play/{token}`. O servidor baixa o conteúdo cifrado
+  do Mega, **decifra no caminho** (AES-CTR) e repassa com suporte a `Range`. O tráfego
+  passa pelo servidor e a decifragem usa CPU: o limite de reproduções simultâneas é
+  `MEGA_MAX_CONCURRENT_STREAMS` (padrão 4).
+- O Mega limita a transferência por IP. Se o servidor atingir a cota, a reprodução
+  responde 503 com `Retry-After` até ela voltar.
+- Não é verificada a integridade (MAC) do arquivo inteiro durante a reprodução; o
+  conteúdo é decifrado em fluxo para permitir avançar e voltar.
+- O servidor precisa alcançar `g.api.mega.co.nz` e `*.userstorage.mega.co.nz`
+  (em ambientes com lista de hosts permitidos, libere esses domínios).
+- Para revogar o acesso, pare de compartilhar a pasta no Mega. As configurações já
+  instaladas continuam existindo, mas deixam de achar ou tocar qualquer arquivo.
+
 ### Como priorizar áudio em português brasileiro
 
 1. Abra a página `/configure` da instância e selecione **Português (Brasil)** na preferência de áudio. O Stremio não envia a preferência do player na consulta do addon.

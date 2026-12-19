@@ -15,12 +15,14 @@ from app.routes.stream import (
     proteger_resposta_com_token,
 )
 from app.services.configuration_store import (
+    MAX_MEGA_LINKS,
     ConfigurationCorruptError,
     ConfigurationNotFoundError,
     PrivateConfiguration,
     configuration_store,
 )
 from app.services.google_drive import google_drive_auth
+from app.services.mega import MegaError, parse_folder_link
 from app.services.stream_aggregator import ALL_SOURCE_IDS, ordered_source_ids
 
 router = APIRouter()
@@ -35,6 +37,8 @@ class CreateConfigurationRequest(BaseModel):
     drive_connection_id: str | None = Field(
         default=None, min_length=32, max_length=32, pattern=r"^[A-Za-z0-9_-]+$"
     )
+    # Links de pastas compartilhadas do Mega (a chave de leitura vai dentro do link).
+    mega_links: list[str] = Field(default_factory=list, max_length=MAX_MEGA_LINKS)
     include_p2p: bool = False
     source_ids: list[str] = Field(min_length=1, max_length=len(ALL_SOURCE_IDS))
     preferred_audio: AudioPreference = DEFAULT_AUDIO
@@ -59,6 +63,23 @@ async def _load_configuration(config_id: str) -> PrivateConfiguration:
         ) from exc
 
 
+def _validated_mega_links(raw: list[str]) -> tuple[str, ...]:
+    """Links normalizados e sem repetição. Nunca repete o link em mensagem de erro."""
+    cleaned = [link.strip() for link in raw if link.strip()]
+    if not cleaned:
+        return ()
+    if not settings.ENABLE_MEGA:
+        raise HTTPException(status_code=422, detail="Mega não está habilitado neste servidor.")
+    unique: dict[str, str] = {}
+    for link in cleaned:
+        try:
+            parsed = parse_folder_link(link)
+        except MegaError as exc:
+            raise HTTPException(status_code=422, detail=exc.message) from None
+        unique.setdefault(parsed.fingerprint, link)
+    return tuple(unique.values())
+
+
 @router.post(
     "/api/configurations",
     response_model=CreateConfigurationResponse,
@@ -68,7 +89,8 @@ async def create_configuration(
     payload: CreateConfigurationRequest, request: Request, response: Response
 ) -> CreateConfigurationResponse:
     token = payload.rd_token.strip()
-    if not token and not payload.drive_connection_id:
+    mega_links = _validated_mega_links(payload.mega_links)
+    if not token and not payload.drive_connection_id and not mega_links:
         raise HTTPException(status_code=422, detail="Token Real-Debrid vazio.")
     if payload.drive_connection_id:
         connection = await google_drive_auth.status(payload.drive_connection_id)
@@ -85,6 +107,7 @@ async def create_configuration(
         source_ids=source_ids,
         preferred_audio=payload.preferred_audio,
         drive_connection_id=payload.drive_connection_id,
+        mega_links=mega_links,
     )
     proteger_resposta_com_token(response)
     base_url = str(request.base_url).rstrip("/")
@@ -125,4 +148,5 @@ async def configured_streams(
         include_p2p=private.include_p2p,
         preferred_audio=private.preferred_audio,
         drive_connection_id=private.drive_connection_id,
+        mega_links=private.mega_links,
     )

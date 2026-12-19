@@ -188,6 +188,26 @@ def _render_source_picker(entries: list[dict[str, str]]) -> str:
   </div>"""
 
 
+MEGA_SECTION_HTML = """
+    <div class="form-group" id="mega-card">
+      <label for="mega-link-0">Minhas pastas do Mega</label>
+      <input type="password" class="mega-link" id="mega-link-0" placeholder="https://mega.nz/folder/..." autocomplete="off" spellcheck="false">
+      <input type="password" class="mega-link" id="mega-link-1" placeholder="Outra pasta (opcional)" autocomplete="off" spellcheck="false">
+      <input type="password" class="mega-link" id="mega-link-2" placeholder="Outra pasta (opcional)" autocomplete="off" spellcheck="false">
+      <div class="btn-group">
+        <button class="btn btn-secondary" id="mega-check" type="button">Verificar links</button>
+      </div>
+      <p class="security-note" id="mega-status">Nenhum link verificado.</p>
+      <p class="security-note">
+        Use apenas pastas suas, compartilhadas por link de pasta (nao precisa de senha do
+        Mega). O link contem a chave de leitura da pasta: ele e guardado criptografado e
+        nunca aparece na URL instalada. Os videos que combinam com o titulo aparecem no
+        topo e tocam no Stremio; o video passa pelo servidor deste addon.
+      </p>
+    </div>
+"""
+
+
 DRIVE_SECTION_HTML = """
     <div class="form-group" id="drive-card">
       <label>Minha biblioteca (Google Drive) </label>
@@ -217,7 +237,8 @@ def _build_config_html() -> str:
     )
     return (CONFIG_HTML_TEMPLATE.replace("__SCRAPER_SECTIONS__", sections_html)
             .replace("__AUDIO_OPTIONS__", options)
-            .replace("__DRIVE_SECTION__", DRIVE_SECTION_HTML if google_drive_auth.is_configured() else ""))
+            .replace("__DRIVE_SECTION__", DRIVE_SECTION_HTML if google_drive_auth.is_configured() else "")
+            .replace("__MEGA_SECTION__", MEGA_SECTION_HTML if settings.ENABLE_MEGA else ""))
 
 
 @router.get("/configure", response_class=HTMLResponse)
@@ -625,6 +646,7 @@ CONFIG_HTML_TEMPLATE = """\
     </div>
 
 __DRIVE_SECTION__
+__MEGA_SECTION__
     <div class="mode-option">
       <label class="checkbox-row" for="include-p2p">
         <input type="checkbox" id="include-p2p">
@@ -745,6 +767,39 @@ __SCRAPER_SECTIONS__
     });
   }
 
+  var megaInputs = Array.prototype.slice.call(document.querySelectorAll('.mega-link'));
+  var megaStatus = document.getElementById('mega-status');
+  function megaLinks() {
+    return megaInputs.map(function(input) { return input.value.trim(); })
+      .filter(function(value) { return value; });
+  }
+  var megaCheck = document.getElementById('mega-check');
+  if (megaCheck) {
+    megaCheck.addEventListener('click', async function() {
+      var links = megaLinks();
+      if (!links.length) { megaStatus.textContent = 'Cole um link de pasta do Mega.'; return; }
+      megaCheck.disabled = true;
+      megaStatus.textContent = 'Verificando...';
+      var parts = [];
+      for (var i = 0; i < links.length; i++) {
+        try {
+          var res = await fetch('/api/mega/check', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({link: links[i]})
+          });
+          var info = await res.json();
+          parts.push('Pasta ' + (i + 1) + ': ' + (info.ok ? info.videos + ' video(s)' : (info.error || 'erro')));
+        } catch (e) {
+          parts.push('Pasta ' + (i + 1) + ': falha de rede');
+        }
+      }
+      megaStatus.textContent = parts.join(' | ');
+      megaCheck.disabled = false;
+    });
+    megaInputs.forEach(function(input) { input.addEventListener('input', clearManifest); });
+  }
+
   function clearManifest() {
     resultArea.classList.remove('visible');
     manifestUrl = '';
@@ -768,7 +823,8 @@ __SCRAPER_SECTIONS__
       return;
     }
 
-    if (!token && !driveId) {
+    var megaList = megaLinks();
+    if (!token && !driveId && !megaList.length) {
       var sourcePrefix = '/sources/' + selectedSources.join(',');
       var audioPrefix = '/audio/' + language;
       manifestUrl = baseUrl + audioPrefix + sourcePrefix + '/manifest.json';
@@ -782,6 +838,7 @@ __SCRAPER_SECTIONS__
           body: JSON.stringify({
             rd_token: token,
             drive_connection_id: driveId || null,
+            mega_links: megaList,
             include_p2p: includeP2PInput.checked,
             preferred_audio: language,
             source_ids: selectedSources
@@ -797,6 +854,8 @@ __SCRAPER_SECTIONS__
         }
         manifestUrl = data.manifest_url;
         tokenInput.value = '';
+        megaInputs.forEach(function(input) { input.value = ''; });
+        if (megaStatus) { megaStatus.textContent = 'Links salvos (criptografados).'; }
         updateModeSummary();
       } catch (error) {
         showToast(error.message || 'Erro ao gerar configuracao');

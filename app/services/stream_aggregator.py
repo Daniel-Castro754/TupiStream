@@ -33,6 +33,7 @@ from app.services.cache import CacheWriteError, cache
 from app.services.drive_library import (
     DriveLibraryError,
     drive_library,
+    library_result,
     playback_hints,
     to_result,
 )
@@ -44,6 +45,8 @@ from app.services.labeler import (
     build_stream_title,
     quality_label,
 )
+from app.services.mega import MegaError, mega_library, parse_folder_link
+from app.services.mega_playback import make_play_token as make_mega_token
 
 logger = logging.getLogger(__name__)
 
@@ -722,6 +725,7 @@ class StreamAggregator:
         selected_sources: frozenset[str] | None = None,
         preferred_audio: AudioPreference = DEFAULT_AUDIO,
         drive_connection_id: str | None = None,
+        mega_links: tuple[str, ...] = (),
     ) -> list[StreamResult]:
         """
         Busca streams em todos os scrapers e formata para o Stremio.
@@ -755,14 +759,15 @@ class StreamAggregator:
             direct_task = asyncio.create_task(
                 self._direct_streams(imdb_id, type, req_id, t_start, selected_sources)
             )
-        # Biblioteca pessoal (Google Drive): só quando a configuração tem uma
-        # conexão. Também roda em paralelo e também é cancelada em caso de erro.
+        # Biblioteca pessoal (Google Drive e pastas do Mega): só quando a
+        # configuração tem uma conexão ou um link. Também roda em paralelo e
+        # também é cancelada em caso de erro.
         drive_task: asyncio.Task[list[StreamResult]] | None = None
-        if drive_connection_id:
+        if drive_connection_id or (mega_links and settings.ENABLE_MEGA):
             drive_task = asyncio.create_task(
-                self._drive_streams(
-                    drive_connection_id, imdb_id, type, season, episode, req_id, t_start,
-                    request_base_url,
+                self._personal_streams(
+                    drive_connection_id, mega_links, imdb_id, type, season, episode,
+                    req_id, t_start, request_base_url,
                 )
             )
         try:
@@ -1005,21 +1010,22 @@ class StreamAggregator:
             await self._gravar_best_effort(key, {"year": year}, 30 * 86400, "-")
         return year
 
-    async def _drive_streams(
+    async def _personal_streams(
         self,
-        connection_id: str,
+        connection_id: str | None,
+        mega_links: tuple[str, ...],
         imdb_id: str,
         type: str,
         season: int | None,
         episode: int | None,
         req_id: str,
         t_start: float,
-        request_base_url: str | None = None,
+        request_base_url: str | None,
     ) -> list[StreamResult]:
-        """Arquivos da biblioteca do usuário no Drive que casam com o título pedido.
+        """Arquivos da biblioteca do usuário (Drive e Mega) que casam com o título pedido.
 
         Com a URL base do servidor, o arquivo toca no próprio Stremio pelo proxy
-        `/drive/play/...`; sem ela, a opção abre o arquivo no Drive.
+        (`/drive/play/...` ou `/mega/play/...`). O Drive, sem ela, abre no navegador.
         """
         set_req_id(req_id)
         budget = self._budget_para_scrapers(t_start)
@@ -1029,22 +1035,33 @@ class StreamAggregator:
             imdb_id, type, req_id, min(budget, MAX_BUDGET_TITLE_FETCH + 1.0)
         )
         if titulo_original == imdb_id and titulo_ptbr == imdb_id:
-            logger.warning(f"[{req_id}] [DRIVE] título não resolvido — biblioteca pulada")
+            logger.warning(f"[{req_id}] [BIBLIOTECA] título não resolvido — biblioteca pulada")
             return []
         year = None
         if type == "movie":
             year = await self._fetch_year(
                 imdb_id, type, min(self._budget_para_scrapers(t_start), MAX_BUDGET_TITLE_FETCH)
             )
+        query = {
+            "titles": list(dict.fromkeys([titulo_original, titulo_ptbr])),
+            "year": year,
+            "type": type,
+            "season": season,
+            "episode": episode,
+        }
+        jobs = []
+        if connection_id:
+            jobs.append(self._drive_streams(connection_id, query, req_id, request_base_url))
+        if mega_links and settings.ENABLE_MEGA and request_base_url:
+            jobs.append(self._mega_streams(mega_links, query, req_id, request_base_url))
+        groups = await asyncio.gather(*jobs)
+        return [stream for group in groups for stream in group]
+
+    async def _drive_streams(
+        self, connection_id: str, query: dict, req_id: str, request_base_url: str | None
+    ) -> list[StreamResult]:
         try:
-            found = await drive_library.find(
-                connection_id,
-                titles=list(dict.fromkeys([titulo_original, titulo_ptbr])),
-                year=year,
-                type=type,
-                season=season,
-                episode=episode,
-            )
+            found = await drive_library.find(connection_id, **query)
         except DriveLibraryError as exc:
             # Mensagem sem nomes de arquivo nem credenciais.
             logger.warning(f"[{req_id}] [DRIVE] biblioteca indisponível: {exc}")
@@ -1064,6 +1081,32 @@ class StreamAggregator:
                 stream.behaviorHints = playback_hints(entry)
             streams.append(stream)
         return streams
+
+    async def _mega_streams(
+        self, links: tuple[str, ...], query: dict, req_id: str, request_base_url: str
+    ) -> list[StreamResult]:
+        async def one(raw: str) -> list[StreamResult]:
+            try:
+                link = parse_folder_link(raw)
+                found = await mega_library.find(link, **query)
+            except MegaError as exc:
+                # A mensagem nunca cita o link nem nomes de arquivo.
+                logger.warning(f"[{req_id}] [MEGA] pasta indisponível: {exc.message}")
+                return []
+            out: list[StreamResult] = []
+            for entry, node_key, folder in found:
+                if not entry.size:
+                    continue  # sem tamanho não há como atender Range
+                token = make_mega_token(folder, entry.id, node_key, entry.size)
+                play_url = f"{request_base_url.rstrip('/')}/mega/play/{token}"
+                result = library_result(entry, play_url, "url", "Mega")
+                stream = self._formatar_direto(result)
+                stream.behaviorHints = playback_hints(entry, binge="tupi-mega")
+                out.append(stream)
+            return out
+
+        groups = await asyncio.gather(*(one(link) for link in links))
+        return [stream for group in groups for stream in group]
 
     @staticmethod
     def _direct_cache_key(provider: DirectProvider, imdb_id: str, type: str) -> str:
