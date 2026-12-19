@@ -33,6 +33,17 @@ Tupi Stream reúne múltiplas fontes de filmes e séries em português brasileir
 | 📚 Internet Archive | API pública | Domínio público e licenças abertas |
 | TorrentGalaxy, 1337x e RuTracker | HTML | Fontes opcionais, com disponibilidade variável |
 
+### Vídeo direto (sem torrent)
+
+Estas fontes entregam o vídeo por HTTPS e tocam direto no Stremio, sem Real-Debrid, sem P2P e **sem login**. Vêm desmarcadas em `/configure`; marque para usar.
+
+| Fonte | Tipo | Observações |
+|---|---|---|
+| 📽 Internet Archive (vídeo) | API pública | MP4 de obras em domínio público ou licença Creative Commons |
+| 🌍 Wikimedia Commons | API pública | Filmes e curtas livres; acervo pequeno |
+
+Para não confundir refilmagens com o original, essas fontes só mostram um vídeo quando o título é idêntico **e** o ano confere (tolerância de um ano). Sem o ano do filme, não mostram nada. Domínio público varia por país: confira se a obra é livre onde você está. As opções de vídeo direto aparecem depois dos torrents e não ocupam o lugar deles.
+
 ### Como priorizar áudio em português brasileiro
 
 1. Abra a página `/configure` da instância e selecione **Português (Brasil)** na preferência de áudio. O Stremio não envia a preferência do player na consulta do addon.

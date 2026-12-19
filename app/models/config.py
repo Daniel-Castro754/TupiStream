@@ -83,6 +83,11 @@ class Settings(BaseSettings):
     ENABLE_YTS: bool = True
     ENABLE_ARCHIVE_ORG: bool = True
 
+    # Fontes de vídeo direto (sem torrent). Disponíveis na tela de
+    # configuração, mas só rodam quando o usuário as marca.
+    ENABLE_ARCHIVE_VIDEO: bool = True
+    ENABLE_COMMONS_VIDEO: bool = True
+
     # Todas as fontes ficam disponíveis na instalação padrão. As fontes
     # instáveis continuam protegidas pelo circuit breaker do agregador.
     ENABLE_HDR_TORRENT: bool = True

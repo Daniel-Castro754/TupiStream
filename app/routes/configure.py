@@ -3,7 +3,7 @@ from fastapi.responses import HTMLResponse
 
 from app.audio import DEFAULT_AUDIO, LANGUAGE_NAMES
 from app.models.config import settings
-from app.services.stream_aggregator import SCRAPER_REGISTRY, SOURCE_ID_BY_FLAG
+from app.services.stream_aggregator import ALL_REGISTRY, SOURCE_ID_BY_FLAG
 
 router = APIRouter()
 
@@ -40,6 +40,14 @@ SCRAPER_UI_INFO: dict[str, dict[str, str]] = {
         "emoji": "&#x1F4DA;",
         "description": "API publica do Internet Archive. Dominio publico e licenca aberta, sem scraping.",
     },
+    "ENABLE_ARCHIVE_VIDEO": {
+        "emoji": "&#x1F4FD;",
+        "description": "Filmes de domínio público ou licença aberta tocados direto no Stremio, sem torrent. Sem anúncios nem login.",
+    },
+    "ENABLE_COMMONS_VIDEO": {
+        "emoji": "&#x1F30D;",
+        "description": "Filmes e curtas livres do Wikimedia Commons, em reprodução direta. Acervo pequeno; complementa o Internet Archive.",
+    },
     "ENABLE_TORRENT_GALAXY": {
         "emoji": "&#x1F6E1;",
         "description": "Domínio principal sem DNS; mirrors testados responderam 403 anti-bot.",
@@ -66,6 +74,8 @@ SOURCE_TYPE_BY_FLAG = {
     "ENABLE_BRAZUCA": "Addon Stremio / JSON",
     "ENABLE_YTS": "API JSON",
     "ENABLE_ARCHIVE_ORG": "API pública / .torrent",
+    "ENABLE_ARCHIVE_VIDEO": "Vídeo direto / domínio público",
+    "ENABLE_COMMONS_VIDEO": "Vídeo direto / conteúdo livre",
     "ENABLE_APACHE_TORRENT": "WordPress / HTML",
     "ENABLE_COMANDO_FILMES": "WordPress / HTML",
     "ENABLE_HDR_TORRENT": "WordPress / HTML",
@@ -84,6 +94,9 @@ OPTIONAL_SOURCE_FLAGS = frozenset(
         "ENABLE_TORRENT_GALAXY",
         "ENABLE_1337X",
         "ENABLE_RUTRACKER",
+        # Vídeo direto: opt-in, para não mudar as instalações existentes.
+        "ENABLE_ARCHIVE_VIDEO",
+        "ENABLE_COMMONS_VIDEO",
     }
 )
 
@@ -93,7 +106,7 @@ def _get_scraper_entries() -> tuple[list[dict[str, str]], list[dict[str, str]]]:
     enabled_entries: list[dict[str, str]] = []
     disabled_entries: list[dict[str, str]] = []
 
-    for flag_name, scraper_cls in SCRAPER_REGISTRY:
+    for flag_name, scraper_cls in ALL_REGISTRY:
         meta = SCRAPER_UI_INFO.get(flag_name, {})
         stability = getattr(scraper_cls, "stability", "estável")
         entry = {

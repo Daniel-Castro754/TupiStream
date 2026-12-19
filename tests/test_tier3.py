@@ -156,7 +156,7 @@ class TestManifest:
     def test_identidade_e_versao_atualizadas(self):
         manifest = get_manifest()
         assert manifest["name"] == "Tupi Stream 🇧🇷"
-        assert manifest["version"] == "1.3.1"
+        assert manifest["version"] == "1.4.0"
 
     def test_declara_configurable(self):
         """A pagina /configure existe; sem isto o Stremio nao mostra o botao."""

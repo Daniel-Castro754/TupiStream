@@ -52,6 +52,8 @@ class StreamResult(BaseModel):
     title: str  # subtítulo com detalhes
     url: str | None = None  # link HTTP direto do RD
     infoHash: str | None = None  # fallback magnet (campo camelCase para Stremio)
+    ytId: str | None = None  # vídeo do YouTube (fontes diretas)
+    externalUrl: str | None = None  # página aberta no navegador (fontes diretas)
     fileIdx: int | None = None  # arquivo correto dentro do torrent
     sources: list[str] | None = None  # trackers/DHT adicionais do Stremio
     behaviorHints: dict = Field(default_factory=dict)
