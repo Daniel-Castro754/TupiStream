@@ -76,6 +76,8 @@ class Settings(BaseSettings):
     # Fontes verificadas / úteis (ativas por padrão)
     ENABLE_APACHE_TORRENT: bool = True
     ENABLE_COMANDO_FILMES: bool = True
+    # Migração opcional das duas listas P2P geradas na versão 1.3.0.
+    UPGRADE_LEGACY_BR_PRESETS: bool = False
     ENABLE_INDEX_BR: bool = True
     ENABLE_BRAZUCA: bool = True
     ENABLE_YTS: bool = True

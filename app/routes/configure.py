@@ -163,8 +163,7 @@ def _build_config_html() -> str:
         for code, name in LANGUAGE_NAMES.items()
     )
     return (CONFIG_HTML_TEMPLATE.replace("__SCRAPER_SECTIONS__", sections_html)
-            .replace("__AUDIO_OPTIONS__", options)
-            .replace("__DEFAULT_AUDIO__", DEFAULT_AUDIO))
+            .replace("__AUDIO_OPTIONS__", options))
 
 
 @router.get("/configure", response_class=HTMLResponse)
@@ -665,7 +664,7 @@ __SCRAPER_SECTIONS__
 
     if (!token) {
       var sourcePrefix = '/sources/' + selectedSources.join(',');
-      var audioPrefix = language === '__DEFAULT_AUDIO__' ? '' : '/audio/' + language;
+      var audioPrefix = '/audio/' + language;
       manifestUrl = baseUrl + audioPrefix + sourcePrefix + '/manifest.json';
     } else {
       generateButton.disabled = true;

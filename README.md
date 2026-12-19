@@ -39,6 +39,8 @@ Tupi Stream reúne múltiplas fontes de filmes e séries em português brasileir
 2. Marque **Índice BR** e **MicoLeão Dublado**. Mantenha as demais fontes desejadas. Para usar Real-Debrid, configure o token nessa página.
 3. Clique em **Instalar no Stremio**. Quem usa o manifesto geral `/manifest.json` já recebe as novas fontes habilitadas no servidor. Instalações com seleção de fontes na URL preservam essa seleção e precisam ser reconfiguradas para incluir as novas opções.
 
+Para atualizar uma instalação local sem reinstalar o addon, o administrador pode habilitar `UPGRADE_LEGACY_BR_PRESETS=true` no `.env` e reiniciar o servidor. Essa opção vem desligada. Ela acrescenta Índice BR e MicoLeão somente aos links P2P sem idioma explícito que usam a lista padrão de cinco fontes ou a lista completa de dez fontes da versão 1.3.0. As URLs novas de `/configure` incluem o idioma e respeitam exatamente as caixas marcadas. A migração não altera seleções personalizadas nem configurações Real-Debrid.
+
 **Dublado PT-BR** significa que a fonte indicou dublagem brasileira. **Dual PT-BR/EN** indica duas faixas identificadas. **Dual** sozinho não garante português. As tags usam os metadados disponíveis e não verificam o áudio por reprodução. A lista prioriza o idioma escolhido, com opções que informam zero seeders no fim.
 
 O Índice BR consulta apenas o endpoint público `/search` com o ID IMDb e um limite de resultados. A busca externa é aproximada. O addon exige correspondência exata do ID, do hash e, para séries, do episódio. Não abre links de detalhes. O administrador pode desativar essa consulta com `ENABLE_INDEX_BR=false`.

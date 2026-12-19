@@ -276,3 +276,28 @@ class TestConfigureSourcePicker:
         assert "Ainda nao verificada" in html
         assert "healthLabels" in html
         assert "cooldown" in html
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "prefix,ids,enabled,upgrade",
+    [
+        ("", "apache,comando,brazuca,yts,archive", False, False),
+        ("", "apache,comando,brazuca,yts,archive", True, True),
+        ("", "apache,comando,hdr,micoleao,brazuca,yts,archive,torrentgalaxy,1337x,rutracker", True, True),
+        ("/audio/pt-br", "apache,comando,brazuca,yts,archive", True, False),
+        ("/audio/en", "apache,comando,brazuca,yts,archive", True, False),
+        ("", "apache,yts,archive", True, False),
+    ],
+)
+async def test_migracao_opcional_dos_presets_p2p(prefix, ids, enabled, upgrade):
+    with (
+        patch("app.routes.stream.settings.UPGRADE_LEGACY_BR_PRESETS", enabled),
+        patch("app.routes.stream.aggregator.get_streams", AsyncMock(return_value=[])) as mocked,
+    ):
+        response = await _get(f"{prefix}/sources/{ids}/stream/movie/tt1234567.json")
+    assert response.status_code == 200
+    expected = set(ids.split(","))
+    if upgrade:
+        expected.update({"indexbr", "micoleao"})
+    assert mocked.await_args.kwargs["selected_sources"] == expected
+    assert "var audioPrefix = '/audio/' + language;" in _build_config_html()

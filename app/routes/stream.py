@@ -279,6 +279,14 @@ async def _get_selected_streams(
     return {"streams": [stream.model_dump(exclude_none=True) for stream in streams]}
 
 
+# Apenas os dois links P2P canônicos de 1.3.0. Preservar seleções
+# personalizadas, URLs com idioma explícito e configurações Real-Debrid.
+_LEGACY_BR_PRESETS = frozenset({
+    "apache,comando,brazuca,yts,archive",
+    "apache,comando,hdr,micoleao,brazuca,yts,archive,torrentgalaxy,1337x,rutracker",
+})
+
+
 @router.get("/audio/{preferred_audio}/sources/{source_ids}/stream/{type}/{id}.json")
 @router.get("/sources/{source_ids}/stream/{type}/{id}.json")
 async def get_streams_selected(
@@ -288,6 +296,15 @@ async def get_streams_selected(
     request: Request,
     preferred_audio: AudioPreference = DEFAULT_AUDIO,
 ) -> dict:
+    if (
+        settings.UPGRADE_LEGACY_BR_PRESETS
+        and preferred_audio == DEFAULT_AUDIO
+        and "preferred_audio" not in request.path_params
+        and source_ids in _LEGACY_BR_PRESETS
+    ):
+        source_ids += ",indexbr"
+        if "micoleao" not in source_ids.split(","):
+            source_ids += ",micoleao"
     return await _get_selected_streams(
         source_ids=source_ids,
         preferred_audio=preferred_audio,
