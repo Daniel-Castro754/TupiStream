@@ -51,6 +51,56 @@ Estas fontes entregam o vídeo por HTTPS e tocam direto no Stremio, sem Real-Deb
 
 Para não confundir refilmagens com o original, essas fontes só mostram um vídeo quando o título é idêntico **e** o ano confere (tolerância de um ano). Sem o ano do filme, não mostram nada. Domínio público varia por país: confira se a obra é livre onde você está. As opções de vídeo direto aparecem depois dos torrents e não ocupam o lugar deles.
 
+### Minha biblioteca (Google Drive)
+
+Quem hospeda o servidor pode habilitar o login com o Google para buscar filmes e
+séries **dos próprios arquivos** do usuário no Drive. Os vídeos que casam com o
+título aparecem no topo, como "Minha biblioteca", e **tocam direto no Stremio**.
+
+Como o casamento funciona:
+
+- Filmes: o título do nome do arquivo (ou da pasta) precisa ser igual ao título do
+  filme, e o ano do nome precisa estar a ±1 do ano real. Sem ano no nome, o arquivo
+  aparece depois dos que têm o ano certo. Trailers e amostras são ignorados.
+- Séries: o nome precisa ter o episódio (`S01E02`, `1x02`, `Temporada 1 Episódio 2`),
+  ou estar numa pasta "Temporada N" com `E02` no nome. O título pode vir do arquivo
+  ou da pasta da série.
+- O índice dos vídeos fica só na memória do servidor por 15 minutos (até 10 mil
+  vídeos e 10 mil pastas por conta); nomes de arquivo não vão para logs nem para disco.
+- Só entram arquivos com tipo de vídeo reconhecido pelo Drive (`video/*`).
+
+Reprodução:
+
+- O Stremio recebe `{BASE_URL}/drive/play/{token}`. O token é cifrado, vale 12 horas
+  (`DRIVE_PLAY_LINK_TTL_SECONDS`) e não revela a conta nem o arquivo; a credencial do
+  Google nunca sai do servidor.
+- O servidor busca os bytes no Drive e os repassa com suporte a `Range` (avançar e
+  voltar no vídeo). Isso funciona em qualquer cliente, mas **o tráfego do vídeo passa
+  pelo servidor**: em hospedagem com banda limitada, ajuste `DRIVE_MAX_CONCURRENT_STREAMS`
+  (padrão 6; acima disso o servidor responde 503 com `Retry-After`).
+- Arquivos que não são MP4/WebM (MKV, AVI…) são marcados como "não prontos para a web":
+  o Stremio Desktop, o celular e a TV tocam; o navegador pode não tocar o codec.
+- O Google limita a banda de download de arquivos muito acessados (cota diária por
+  arquivo); nesse caso a reprodução falha com erro 502 até a cota voltar.
+- Desconectar o Google em `/configure` invalida todos os links já entregues.
+
+Para habilitar:
+
+1. No Google Cloud, crie um projeto e um cliente OAuth do tipo **Aplicativo da Web**.
+2. Em URIs de redirecionamento autorizados, adicione `{BASE_URL}/oauth/google/callback`.
+3. Ative a API do Google Drive e use o escopo `drive.readonly` (somente leitura).
+4. Defina `ENABLE_GOOGLE_DRIVE=true`, `GOOGLE_OAUTH_CLIENT_ID` e `GOOGLE_OAUTH_CLIENT_SECRET`.
+
+Pontos de atenção (confirme na documentação atual do Google):
+
+- `drive.readonly` é um escopo restrito: enquanto o app estiver em modo de teste,
+  o Google mostra o aviso de "app não verificado" e limita o número de usuários de teste.
+- Em modo de teste, o token de renovação costuma expirar em 7 dias; a pessoa precisa
+  conectar de novo. A verificação do app remove essa limitação.
+- Guardamos apenas o token de renovação, cifrado com a chave de `CONFIG_ENCRYPTION_KEY`.
+  A senha nunca passa pelo servidor. O ID da conexão não vai na URL do manifest nem em logs.
+- Em `/configure`, o botão **Desconectar** revoga o acesso no Google e apaga o registro.
+
 ### Como priorizar áudio em português brasileiro
 
 1. Abra a página `/configure` da instância e selecione **Português (Brasil)** na preferência de áudio. O Stremio não envia a preferência do player na consulta do addon.

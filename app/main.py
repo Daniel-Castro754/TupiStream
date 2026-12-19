@@ -13,6 +13,8 @@ from app.manifest import get_manifest
 from app.models.config import settings
 from app.routes.configurations import router as configurations_router
 from app.routes.configure import router as configure_router
+from app.routes.drive_auth import router as drive_auth_router
+from app.routes.drive_play import router as drive_play_router
 from app.routes.stream import (
     SourceIdsPath,
     aggregator,
@@ -95,13 +97,17 @@ app = FastAPI(title="Tupi Stream 🇧🇷", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "HEAD", "POST"],
     allow_headers=["*"],
+    # O player lê o tamanho e seeks do vídeo da biblioteca do Drive.
+    expose_headers=["Content-Range", "Accept-Ranges", "Content-Length"],
 )
 
 # Inclui as rotas
 app.include_router(configure_router)
 app.include_router(configurations_router)
+app.include_router(drive_auth_router)
+app.include_router(drive_play_router)
 app.include_router(stream_router)
 
 

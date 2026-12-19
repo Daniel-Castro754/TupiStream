@@ -30,6 +30,13 @@ from app.scrapers.torrent_galaxy import TorrentGalaxyScraper
 from app.scrapers.youtube_video import YouTubeVideoProvider
 from app.scrapers.yts import YTSScraper
 from app.services.cache import CacheWriteError, cache
+from app.services.drive_library import (
+    DriveLibraryError,
+    drive_library,
+    playback_hints,
+    to_result,
+)
+from app.services.drive_playback import make_play_token
 from app.services.labeler import (
     build_direct_name,
     build_direct_title,
@@ -714,6 +721,7 @@ class StreamAggregator:
         episode: int | None = None,
         selected_sources: frozenset[str] | None = None,
         preferred_audio: AudioPreference = DEFAULT_AUDIO,
+        drive_connection_id: str | None = None,
     ) -> list[StreamResult]:
         """
         Busca streams em todos os scrapers e formata para o Stremio.
@@ -747,15 +755,27 @@ class StreamAggregator:
             direct_task = asyncio.create_task(
                 self._direct_streams(imdb_id, type, req_id, t_start, selected_sources)
             )
+        # Biblioteca pessoal (Google Drive): só quando a configuração tem uma
+        # conexão. Também roda em paralelo e também é cancelada em caso de erro.
+        drive_task: asyncio.Task[list[StreamResult]] | None = None
+        if drive_connection_id:
+            drive_task = asyncio.create_task(
+                self._drive_streams(
+                    drive_connection_id, imdb_id, type, season, episode, req_id, t_start,
+                    request_base_url,
+                )
+            )
         try:
             return await self._get_streams_core(
                 imdb_id, type, req_id, stremio_id, rd_token, rd_config_id,
                 include_p2p, request_base_url, season, episode, selected_sources,
                 preferred_audio, t_start=t_start, direct_task=direct_task,
+                drive_task=drive_task,
             )
         except BaseException:
-            if direct_task is not None and not direct_task.done():
-                direct_task.cancel()
+            for task in (direct_task, drive_task):
+                if task is not None and not task.done():
+                    task.cancel()
             raise
 
     async def _get_streams_core(
@@ -774,6 +794,7 @@ class StreamAggregator:
         preferred_audio: AudioPreference = DEFAULT_AUDIO,
         t_start: float | None = None,
         direct_task: asyncio.Task[list[StreamResult]] | None = None,
+        drive_task: asyncio.Task[list[StreamResult]] | None = None,
     ) -> list[StreamResult]:
         """Corpo de get_streams; ver a docstring dele."""
         assert t_start is not None
@@ -931,10 +952,25 @@ class StreamAggregator:
             streams = streams + direct_streams
             direct_count = len(direct_streams)
 
+        # Os arquivos do próprio usuário vão no topo: são o que ele quer ver.
+        drive_count = 0
+        if drive_task is not None:
+            prazo = max(0.05, self._budget_para_scrapers(t_start))
+            try:
+                drive_streams = await asyncio.wait_for(drive_task, timeout=prazo)
+            except TimeoutError:
+                logger.warning(f"[{req_id}] [DRIVE] prazo esgotado — seguindo sem a biblioteca")
+                drive_streams = []
+            except Exception as exc:
+                logger.warning(f"[{req_id}] [DRIVE] falhou: {exc.__class__.__name__}")
+                drive_streams = []
+            streams = drive_streams + streams
+            drive_count = len(drive_streams)
+
         elapsed_total = (time.monotonic() - t_start) * 1000
         logger.info(
             f"[{req_id}] Concluído: {len(streams)} streams "
-            f"({len(rd_streams)} RD, {len(p2p_streams)} P2P, {direct_count} diretos), "
+            f"({len(rd_streams)} RD, {len(p2p_streams)} P2P, {direct_count} diretos, {drive_count} Drive), "
             f"{play_sessions_count} play sessions, "
             f"{p2p_suppressed_count} P2P ambiguos omitidos, {elapsed_total:.0f}ms"
         )
@@ -968,6 +1004,66 @@ class StreamAggregator:
         if year is not None:
             await self._gravar_best_effort(key, {"year": year}, 30 * 86400, "-")
         return year
+
+    async def _drive_streams(
+        self,
+        connection_id: str,
+        imdb_id: str,
+        type: str,
+        season: int | None,
+        episode: int | None,
+        req_id: str,
+        t_start: float,
+        request_base_url: str | None = None,
+    ) -> list[StreamResult]:
+        """Arquivos da biblioteca do usuário no Drive que casam com o título pedido.
+
+        Com a URL base do servidor, o arquivo toca no próprio Stremio pelo proxy
+        `/drive/play/...`; sem ela, a opção abre o arquivo no Drive.
+        """
+        set_req_id(req_id)
+        budget = self._budget_para_scrapers(t_start)
+        if budget <= MIN_BUDGET_SCRAPERS:
+            return []
+        titulo_original, titulo_ptbr = await self._fetch_title(
+            imdb_id, type, req_id, min(budget, MAX_BUDGET_TITLE_FETCH + 1.0)
+        )
+        if titulo_original == imdb_id and titulo_ptbr == imdb_id:
+            logger.warning(f"[{req_id}] [DRIVE] título não resolvido — biblioteca pulada")
+            return []
+        year = None
+        if type == "movie":
+            year = await self._fetch_year(
+                imdb_id, type, min(self._budget_para_scrapers(t_start), MAX_BUDGET_TITLE_FETCH)
+            )
+        try:
+            found = await drive_library.find(
+                connection_id,
+                titles=list(dict.fromkeys([titulo_original, titulo_ptbr])),
+                year=year,
+                type=type,
+                season=season,
+                episode=episode,
+            )
+        except DriveLibraryError as exc:
+            # Mensagem sem nomes de arquivo nem credenciais.
+            logger.warning(f"[{req_id}] [DRIVE] biblioteca indisponível: {exc}")
+            return []
+        streams: list[StreamResult] = []
+        for entry in found:
+            play_url = (
+                f"{request_base_url.rstrip('/')}/drive/play/{make_play_token(connection_id, entry.id)}"
+                if request_base_url
+                else None
+            )
+            result = to_result(entry, play_url)
+            if result is None:
+                continue
+            stream = self._formatar_direto(result)
+            if play_url:
+                stream.behaviorHints = playback_hints(entry)
+            streams.append(stream)
+        return streams
 
     @staticmethod
     def _direct_cache_key(provider: DirectProvider, imdb_id: str, type: str) -> str:
