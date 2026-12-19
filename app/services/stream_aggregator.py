@@ -24,10 +24,10 @@ from app.scrapers.hdr_torrent import HDRTorrentScraper
 from app.scrapers.index_br import IndexBrScraper
 from app.scrapers.micoleao import MicoLeaoScraper
 from app.scrapers.rutracker import RuTrackerScraper
+from app.scrapers.tmdb_watch import TmdbWatchProvider
 from app.scrapers.torrent_1337x import Torrent1337xScraper
 from app.scrapers.torrent_galaxy import TorrentGalaxyScraper
 from app.scrapers.youtube_video import YouTubeVideoProvider
-from app.scrapers.tmdb_watch import TmdbWatchProvider
 from app.scrapers.yts import YTSScraper
 from app.services.cache import CacheWriteError, cache
 from app.services.labeler import (
