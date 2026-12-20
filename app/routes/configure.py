@@ -274,7 +274,7 @@ CONFIG_HTML_TEMPLATE = """\
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Tupi Stream - Configuração</title>
+<title>Tupi Stream para Stremio e Nuvio | Configuração</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -458,7 +458,7 @@ CONFIG_HTML_TEMPLATE = """\
   }
 
   .result.visible {
-    max-height: 300px;
+    max-height: none;
     opacity: 1;
     margin-top: 1.25rem;
   }
@@ -634,6 +634,7 @@ CONFIG_HTML_TEMPLATE = """\
 <div class="container">
   <div class="header">
     <h1>Tupi Stream &#x1F1E7;&#x1F1F7;</h1>
+    <p>Compatível com Stremio e Nuvio</p>
     <p>P2P gratuito com Real-Debrid opcional</p>
   </div>
 
@@ -642,7 +643,7 @@ CONFIG_HTML_TEMPLATE = """\
       <label for="preferred-audio">Idioma de áudio prioritário</label>
       <select id="preferred-audio" aria-describedby="audio-help">__AUDIO_OPTIONS__</select>
       <p class="security-note" id="audio-help">
-        Escolha o mesmo idioma do player do Stremio. A preferência vale para este link.
+        Escolha o mesmo idioma do player do Stremio ou do Nuvio. A preferência vale para este link.
         Dublagens e áudios nesse idioma aparecem antes das demais resoluções.
         Para mudar o idioma, gere e instale um novo link.
       </p>
@@ -682,16 +683,22 @@ __ADDON_SECTION__
       </p>
     </div>
 
-    <button class="btn btn-primary" id="btn-generate" type="button">Gerar link de instalacao</button>
+    <button class="btn btn-primary" id="btn-generate" type="button">Gerar link de instalação</button>
 
     <div class="result" id="result-area">
-      <p class="result-label">URL do Manifest:</p>
+      <label class="result-label" for="manifest-url">Link de instalação para Stremio e Nuvio</label>
       <input type="text" class="result-url" id="manifest-url" readonly>
       <div class="btn-group">
         <button class="btn btn-secondary" id="btn-copy" type="button">Copiar URL</button>
         <button class="btn btn-stremio" id="btn-stremio" type="button">Instalar no Stremio</button>
         <button class="btn btn-secondary" id="btn-web" type="button">Instalar no Stremio Web</button>
       </div>
+      <p class="security-note">
+        <strong>Nuvio Desktop (Windows)</strong> · Clique em <strong>Copiar URL</strong>.
+        No Nuvio, abra Configurações → Mídia → Conteúdo e descoberta → Addons.
+        Cole o link em <strong>URL do addon</strong> e clique em <strong>Instalar addon</strong>.
+        Para torrents, ative <strong>Streaming P2P</strong> em Configurações → Mídia → Reprodução.
+      </p>
     </div>
   </div>
 
@@ -921,7 +928,7 @@ __SCRAPER_SECTIONS__
         return;
       } finally {
         generateButton.disabled = false;
-        generateButton.textContent = 'Gerar link de instalacao';
+        generateButton.textContent = 'Gerar link de instalação';
       }
     }
 

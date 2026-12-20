@@ -1,11 +1,11 @@
 def get_manifest() -> dict:
-    """Retorna o manifest do addon no formato esperado pelo Stremio."""
+    """Manifesto compartilhado pelo Stremio e pelo Nuvio."""
     return {
         # Mantido por compatibilidade com instalacoes existentes.
         "id": "community.br-streams",
         "version": "1.4.0",
         "name": "Tupi Stream 🇧🇷",
-        "description": "Agregador comunitário PT-BR para Stremio com suporte a P2P e Real-Debrid",
+        "description": "Addon PT-BR para Stremio e Nuvio com suporte a P2P e Real-Debrid opcional.",
         "resources": ["stream"],
         "types": ["movie", "series"],
         "idPrefixes": ["tt"],
