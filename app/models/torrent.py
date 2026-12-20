@@ -24,6 +24,7 @@ class TorrentResult(BaseModel):
     seed_record_updated: int | None = None
     file_idx: int | None = None
     sources: list[str] = Field(default_factory=list)
+    explicit_br: bool = False
     audio_languages: list[str] = Field(default_factory=list)
     dual_audio: bool = False
     movie_language: str | None = None

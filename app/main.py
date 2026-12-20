@@ -18,6 +18,7 @@ from app.routes.drive_auth import router as drive_auth_router
 from app.routes.drive_play import router as drive_play_router
 from app.routes.mega_check import router as mega_check_router
 from app.routes.mega_play import router as mega_play_router
+from app.routes.panel import router as panel_router
 from app.routes.public_drive import router as public_drive_router
 from app.routes.stream import (
     SourceIdsPath,
@@ -115,6 +116,7 @@ app.add_middleware(
 
 # Inclui as rotas
 app.include_router(configure_router)
+app.include_router(panel_router)
 app.include_router(configurations_router)
 app.include_router(drive_auth_router)
 app.include_router(drive_play_router)

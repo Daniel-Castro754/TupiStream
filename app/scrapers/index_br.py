@@ -134,6 +134,7 @@ class IndexBrScraper(BaseScraper):
             magnet=magnet,
             quality=release_quality(title) or "Desconhecida",
             source=self.name,
+            explicit_br=any(t == "brazilian" or language_code(t) == "pt-br" for t in tags),
             audio_languages=languages,
             dual_audio=dual,
             dubbed=dubbed,

@@ -11,6 +11,7 @@ from fastapi.responses import RedirectResponse
 
 from app.audio import DEFAULT_AUDIO, AudioPreference
 from app.models.config import settings
+from app.routes.panel import selected_profile
 from app.scrapers.base import set_req_id
 from app.services.cache import CacheWriteError, cache
 from app.services.configuration_store import (
@@ -80,9 +81,12 @@ def proteger_resposta_com_token(response: Response) -> None:
 aggregator = StreamAggregator()
 
 
-async def _get_streams_with_capacity(**kwargs):
+async def _get_streams_with_capacity(request, **kwargs):
     """Traduz saturação interna para um 503 curto e explícito."""
     try:
+        preferences=selected_profile(request)
+        if preferences is not None:
+            kwargs["preferences"]=preferences
         return await aggregator.get_streams(**kwargs)
     except SearchBusyError as exc:
         raise HTTPException(
@@ -260,6 +264,7 @@ async def _get_selected_streams(
     token = rd_token if rd_token and rd_token.lower() != "none" else None
 
     streams = await _get_streams_with_capacity(
+        request,
         imdb_id=imdb_id,
         stremio_id=stremio_id.replace(".json", ""),
         type=content_type,
@@ -403,6 +408,7 @@ async def get_streams_with_rd(
     token = rd_token if rd_token.lower() != "none" else None
 
     streams = await _get_streams_with_capacity(
+        request,
         imdb_id=imdb_id,
         stremio_id=id.replace(".json", ""),
         type=type,
@@ -439,6 +445,7 @@ async def get_streams_hybrid(
     token = rd_token if rd_token.lower() != "none" else None
 
     streams = await _get_streams_with_capacity(
+        request,
         imdb_id=imdb_id,
         stremio_id=id.replace(".json", ""),
         type=type,
@@ -468,6 +475,7 @@ async def get_streams(type: ContentType, id: StreamIdPath, request: Request) -> 
     imdb_id, season, episode = _parse_stremio_id(id)
 
     streams = await _get_streams_with_capacity(
+        request,
         imdb_id=imdb_id,
         stremio_id=id.replace(".json", ""),
         type=type,

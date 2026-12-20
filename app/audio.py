@@ -74,7 +74,7 @@ def language_code(value: object) -> str | None:
     return next((k for k, pat in _TAGS.items() if re.fullmatch(pat, key)), None)
 
 
-def release_audio(title: str) -> tuple[list[str], bool, bool]:
+def release_audio(title: str, *, infer: bool = True) -> tuple[list[str], bool, bool]:
     """Lê tags do release sem tratar legenda ou ‘dual’ como evidência de PT-BR."""
     title = title[:2048]
     for flag, label in _FLAGS.items():
@@ -100,7 +100,7 @@ def release_audio(title: str) -> tuple[list[str], bool, bool]:
         code = language_code(match[0])
         if code and code not in languages:
             languages.append(code)
-    if not languages and (dubbed or re.search(r"\bNACIONAL\b", text)):
+    if infer and not languages and (dubbed or re.search(r"\bNACIONAL\b", text)):
         languages.append("pt-br")
     return languages, dual, dubbed
 
