@@ -57,6 +57,14 @@ SCRAPER_UI_INFO: dict[str, dict[str, str]] = {
         "emoji": "&#x1F4FA;",
         "description": "Mostra onde o título está disponível grátis (ou com anúncios) no Brasil, como Pluto TV e Plex. Abre no navegador. Dados do JustWatch via TMDB; este produto usa a API do TMDB mas não é endossado nem certificado por ele. Exige token do TMDB no servidor.",
     },
+    "ENABLE_TORRENTSCSV": {
+        "emoji": "&#x1F4D1;",
+        "description": "Busca por título no índice público Torrents-CSV. Em piloto: pode trazer opções extras, mas sem confirmação de idioma por IMDb.",
+    },
+    "ENABLE_TORRENTSDB": {
+        "emoji": "&#x1F5C3;",
+        "description": "Addon TorrentsDB por ID IMDb, filmes e episódios. Catálogo internacional; poucas opções com indicação de PT-BR. Em piloto.",
+    },
     "ENABLE_TORRENT_GALAXY": {
         "emoji": "&#x1F6E1;",
         "description": "Domínio principal sem DNS; mirrors testados responderam 403 anti-bot.",
@@ -95,6 +103,8 @@ SOURCE_TYPE_BY_FLAG = {
     "ENABLE_TORRENT_GALAXY": "HTML",
     "ENABLE_1337X": "HTML",
     "ENABLE_RUTRACKER": "HTML / fórum",
+    "ENABLE_TORRENTSCSV": "API JSON / busca por título",
+    "ENABLE_TORRENTSDB": "Addon Stremio / JSON",
 }
 
 # Fontes instaveis ficam disponiveis para escolha, mas nao consomem recursos
@@ -105,6 +115,9 @@ OPTIONAL_SOURCE_FLAGS = frozenset(
         "ENABLE_TORRENT_GALAXY",
         "ENABLE_1337X",
         "ENABLE_RUTRACKER",
+        # Em piloto: não entram nas instalações existentes.
+        "ENABLE_TORRENTSCSV",
+        "ENABLE_TORRENTSDB",
         # Vídeo direto: opt-in, para não mudar as instalações existentes.
         "ENABLE_ARCHIVE_VIDEO",
         "ENABLE_COMMONS_VIDEO",

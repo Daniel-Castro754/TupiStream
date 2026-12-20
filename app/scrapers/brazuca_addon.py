@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import re
 
@@ -20,6 +21,10 @@ class BrazilianAddonScraper(BaseScraper):
     stability = "variável"
     # Busca só por imdb_id (+ season/episode) — o texto de `query` nunca é usado.
     USES_TEXT_QUERY = False
+    # Marcador de seeders no texto do stream; cada addon usa o seu ícone.
+    SEEDS_PATTERN = re.compile(r"(?:👥|seeders?\s*[:=]?)\s*(\d{1,8})\b", re.I)
+    # Quando definido, a resposta é lida em fluxo e abortada neste limite.
+    MAX_BODY_BYTES: int | None = None
 
     async def search(
         self,
@@ -40,16 +45,22 @@ class BrazilianAddonScraper(BaseScraper):
         url = f"{self.base_url}/stream/{type}/{stremio_id}.json"
         timeout = min(self.TIMEOUT_SECONDS, settings.SCRAPER_TIMEOUT_SECONDS)
         try:
-            response = await asyncio.wait_for(self._get(url, retries=0), timeout=timeout)
+            if self.MAX_BODY_BYTES is None:
+                response = await asyncio.wait_for(self._get(url, retries=0), timeout=timeout)
+                payload = response if response else None
+            else:
+                payload = await asyncio.wait_for(
+                    self._get_bytes_limited(url, self.MAX_BODY_BYTES), timeout=timeout
+                )
         except TimeoutError:
             self.last_error = f"timeout do addon de origem após {timeout:g}s"
             logger.warning(f"[{self.name}] {self.last_error}")
             return resultados
-        if not response:
+        if not payload:
             return resultados
 
         try:
-            data = response.json()
+            data = json.loads(payload) if isinstance(payload, bytes) else payload.json()
         except Exception as e:
             self.last_error = "JSON inválido na origem"
             logger.warning(f"[{self.name}] {self.last_error}: {e}")
@@ -109,7 +120,7 @@ class BrazilianAddonScraper(BaseScraper):
         languages, dual, dubbed = release_audio(metadata)
         quality = self._detectar_qualidade(metadata)
         size = self._extrair_tamanho_titulo(metadata)
-        seeds = re.search(r"(?:👥|seeders?\s*[:=]?)\s*(\d{1,8})\b", metadata, re.I)
+        seeds = self.SEEDS_PATTERN.search(metadata)
 
         file_idx_raw = stream.get("fileIdx")
         file_idx = (
