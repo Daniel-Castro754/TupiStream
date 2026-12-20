@@ -127,7 +127,11 @@ async def test_catalog_atomic_and_exact(tmp_path):
         torrent_num_seeds=30,
     )
     show = dict(
-        movie, item_type="tv", torrent_name="Serie.S01E02", torrent_files=["Serie.S01E02.mkv"]
+        movie,
+        item_type="tv",
+        torrent_name="Serie.S01E02",
+        torrent_files=["Serie.S01E02.mkv"],
+        magnet_uri="magnet:?xt=urn:btih:" + "b" * 40,
     )
     raw = tmp_path / "feed.json"
     raw.write_text(
@@ -139,8 +143,9 @@ async def test_catalog_atomic_and_exact(tmp_path):
         _build(path, raw, "v1", 4)
         [r] = await scraper.search("", TT, "movie")
         assert r.audio_languages == ["pt"]
-        assert not await scraper.search("", TT, "series", 1, 1)
-        assert len(await scraper.search("", TT, "series", 1, 2)) == 1
+        assert not await scraper.search("Serie", TT, "series", 1, 1)
+        assert not await scraper.search("", TT, "series", 1, 2)
+        assert len(await scraper.search("Serie", TT, "series", 1, 2)) == 1
         with pytest.raises(ValueError):
             _build(path, raw, "v2", 5)
         assert scraper._metadata()[0] == "v1"

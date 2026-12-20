@@ -21,13 +21,19 @@ _EXPLICIT_EPISODE_PATTERNS = (
 )
 
 
-def extract_explicit_episode(text: str) -> tuple[int, int] | None:
-    """Retorna (temporada, episódio) apenas quando há marcador explícito."""
+def episode_marker(text: str) -> re.Match[str] | None:
+    """Mantém a posição do marcador para separar a série do nome do episódio."""
     for pattern in _EXPLICIT_EPISODE_PATTERNS:
         match = pattern.search(text or "")
         if match:
-            return int(match.group(1)), int(match.group(2))
+            return match
     return None
+
+
+def extract_explicit_episode(text: str) -> tuple[int, int] | None:
+    """Retorna (temporada, episódio) apenas quando há marcador explícito."""
+    match = episode_marker(text)
+    return (int(match[1]), int(match[2])) if match else None
 
 
 def has_explicit_episode_marker(text: str) -> bool:

@@ -714,6 +714,7 @@ class StreamAggregator:
                     req_id,
                     "ptbr",
                     remaining,
+                    original_title=titulo_original,
                     season=season,
                     episode=episode,
                     selected_sources=first,
@@ -908,7 +909,8 @@ class StreamAggregator:
         if (torrent_selected is None or "betor" in torrent_selected) and settings.ENABLE_BETOR:
             for scraper in self.scrapers:
                 if isinstance(scraper, BeTorScraper):
-                    cache_key += ":betor=" + scraper.catalog_status.get("generation", "pending")
+                    # Não reutilizar resultados anteriores à validação de identidade.
+                    cache_key += ":betor=v2-" + scraper.catalog_status.get("generation", "pending")
         if torrent_selected is not None and not torrent_selected:
             torrent_results: list[TorrentResult] | None = []
         else:
@@ -1530,6 +1532,11 @@ class StreamAggregator:
                             result = await scraper.search(query, imdb_id, type, year=year)
                             if not result and not scraper.last_error and original_title and original_title != query:
                                 result = await scraper.search(original_title, imdb_id, type, year=year)
+                    elif isinstance(scraper, BeTorScraper):
+                        result = await scraper.search(
+                            query, imdb_id, type, season=season, episode=episode,
+                            original_title=original_title,
+                        )
                     else:
                         result = await scraper.search(query, imdb_id, type, season=season, episode=episode)
                     if type == "movie" and isinstance(scraper, (TorrentsDBScraper, BeTorScraper)):

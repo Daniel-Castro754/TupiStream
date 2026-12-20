@@ -8,6 +8,7 @@ import re
 import sqlite3
 import tempfile
 import time
+import unicodedata
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,7 +16,7 @@ from pathlib import Path
 import ijson
 
 from app.audio import language_code
-from app.episode_matching import extract_explicit_episode
+from app.episode_matching import episode_marker, extract_explicit_episode
 from app.info_hash import info_hash_from_magnet
 from app.media_tags import release_quality
 from app.models.config import settings
@@ -26,6 +27,32 @@ logger = logging.getLogger(__name__)
 MAX_BYTES = 128 * 1024 * 1024
 INTERVAL = 6 * 3600
 _VIDEO = re.compile(r"\.(mkv|mp4|avi|webm|m4v|ts|mov|wmv)$", re.I)
+_PREFIX = re.compile(r"^(?:\[[^\]]{1,60}\]\s*|(?:www\.)?[\w-]+\.(?:to|com|net|org)\s*-\s*)+", re.I)
+_MOVIE_TAG = re.compile(r"(?<!\w)(?:\d{3,4}p|4k|web[-. ]?dl|bluray|webrip|bdrip|x26[45])\b", re.I)
+
+
+def _identity(text: str) -> str:
+    # Não usar similaridade parcial: "The Office" e "The Office Australia"
+    # podem ter exatamente a mesma numeração de episódios.
+    text = unicodedata.normalize("NFKD", text.casefold().replace("&", " and "))
+    text = "".join(c for c in text if not unicodedata.combining(c) and c not in "'’")
+    words = re.findall(r"[^\W_]+", text)
+    return " ".join(
+        "and" if w == "e" and 0 < i < len(words) - 1 else w for i, w in enumerate(words)
+    )
+
+
+def _matches_release(name: str, titles: set[str], episode: tuple[int, int] | None) -> bool:
+    if episode is not None:
+        marker = episode_marker(name)
+        if not marker or (int(marker[1]), int(marker[2])) != episode:
+            return False
+        # O subtítulo depois de SxxExx pode conter o nome de outra série.
+        name = name[: marker.start()]
+    else:
+        name = _MOVIE_TAG.split(_VIDEO.sub("", name), maxsplit=1)[0]
+    candidate = _identity(_PREFIX.sub("", name.strip()))
+    return candidate in titles or re.sub(r" (?:19|20)\d{2}$", "", candidate) in titles
 
 
 def _parse(row: dict) -> tuple | None:
@@ -112,6 +139,7 @@ def _build(path: Path, dump: Path, generation: str, expected: int) -> None:
             total = db.execute("SELECT count(*) FROM releases").fetchone()[0]
             if count != expected or not total:
                 raise ValueError("catálogo vazio ou incompleto")
+            db.execute("CREATE INDEX releases_hash ON releases(hash, id)")
             db.execute("INSERT INTO meta VALUES(?,?,?)", (generation, int(time.time()), total))
             db.commit()
         os.replace(staged, path)
@@ -192,22 +220,38 @@ class BeTorScraper(BaseScraper):
                 delay = max(900, self.rate_limited_until - time.monotonic())
             await asyncio.sleep(delay)
 
-    def _read(self, key):
+    def _read(self, key, titles, episode):
+        # Um mesmo hash pode constar em vários IDs. O filtro também vale
+        # para índices antigos já instalados, antes da próxima sincronização.
+        results = []
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
-            return [
-                TorrentResult.model_validate_json(row[0])
-                for row in db.execute(
-                    """SELECT payload FROM releases WHERE id=?
-                   ORDER BY br DESC, seeds>=5 DESC, updated DESC, seeds DESC LIMIT ?""",
-                    (key, settings.MAX_UPSTREAM_STREAMS),
-                )
-            ]
+            rows = db.execute(
+                """SELECT r.payload, CASE WHEN ? THEN 1 ELSE EXISTS (
+                       SELECT 1 FROM releases other
+                       WHERE other.hash=r.hash AND other.id<>r.id
+                   ) END
+                   FROM releases r WHERE r.id=?
+                   ORDER BY br DESC, seeds>=5 DESC, updated DESC, seeds DESC""",
+                (episode is not None, key),
+            )
+            for payload, check_title in rows:
+                item = TorrentResult.model_validate_json(payload)
+                if check_title and not _matches_release(item.title, titles, episode):
+                    continue
+                results.append(item)
+                if len(results) >= settings.MAX_UPSTREAM_STREAMS:
+                    break
+        return results
 
-    async def search(self, query, imdb_id, type, season=None, episode=None):
+    async def search(self, query, imdb_id, type, season=None, episode=None, *, original_title=None):
         if type not in self.SUPPORTED_TYPES:
             return []
         if not self.path.exists():
             self.last_error = "Índice BeTor em preparação"
             return []
-        key = f"{imdb_id}:{season}:{episode}" if type == "series" else imdb_id
-        return await asyncio.to_thread(self._read, key)
+        titles = {_identity(t) for t in (query, original_title) if t and t != imdb_id} - {""}
+        if type == "series" and (not titles or season is None or episode is None):
+            return []
+        marker = (season, episode) if type == "series" else None
+        key = f"{imdb_id}:{season}:{episode}" if marker else imdb_id
+        return await asyncio.to_thread(self._read, key, titles, marker)
