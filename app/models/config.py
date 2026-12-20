@@ -5,6 +5,8 @@ class Settings(BaseSettings):
     """Configurações do addon carregadas do .env"""
 
     # ── Servidor ──
+    ENABLE_LOCAL_PANEL: bool = False
+    PANEL_TV_PORT: int = 8001
     HOST: str = "0.0.0.0"
     PORT: int = 8000
     BASE_URL: str = "http://localhost:8000"

@@ -10,7 +10,7 @@ O Tupi Stream reúne opções de reprodução para filmes e séries, prioriza o 
 
 ## Instalação no Stremio e no Nuvio
 
-1. Abra `/configure` no servidor do Tupi Stream. Se ele roda neste computador na porta padrão, acesse [a configuração local](http://127.0.0.1:8000/configure).
+1. Abra `/configure` no servidor do Tupi Stream. Se ele roda neste computador na porta padrão, acesse [a configuração local](http://127.0.0.1:8000/configure). Com o painel V2 ativo, abra **Instalação e contas**.
 2. Escolha **Português (Brasil)** e as fontes desejadas. Para priorizar dublagens, inclua **Índice BR** e **MicoLeão Dublado**.
 3. Clique em **Gerar link de instalação** e siga as instruções do seu aplicativo.
 
@@ -22,6 +22,29 @@ O Tupi Stream reúne opções de reprodução para filmes e séries, prioriza o 
 No Nuvio, mantenha o catálogo e as legendas que você já usa. O Tupi Stream adiciona opções de reprodução à ficha de cada título. Em **Configurações → Mídia → Reprodução**, ative **Streaming P2P** para reproduzir torrents. Em **Áudio → Idioma de áudio preferido**, escolha **Português (Brasil)** para priorizar essa faixa nos arquivos com mais de um idioma.
 
 O endereço `127.0.0.1` funciona no computador que executa o servidor. Mantenha o Tupi Stream em execução ao usar qualquer um dos aplicativos. Para compartilhar o addon, envie a página `/configure` e preserve a privacidade do seu link de instalação.
+
+## Painel V2 no PC e na TV
+
+No computador que executa o servidor, defina `ENABLE_LOCAL_PANEL=true` no `.env`, reinicie o serviço e abra [o painel local](http://127.0.0.1:8000/configure). O acesso administrativo exige uma conexão direta de loopback. Mantenha essa interface fora de proxies públicos. Com a opção desativada, a instalação clássica continua disponível em `/configure`.
+
+1. Selecione um perfil, escolha as resoluções permitidas e indique a preferida. Para exibir apenas dublagens identificadas em português brasileiro, escolha o filtro estrito. Uma indicação genérica de áudio dual ou de dublagem pode ser insuficiente.
+2. Ordene as prioridades de áudio, qualidade, seeders, tamanho e fonte. As fontes de reserva entram quando há poucos resultados válidos e ainda há tempo de busca. O perfil respeita as fontes habilitadas no servidor e no link de instalação.
+3. Selecione PC, TV ou ambos, clique em **Salvar perfil** e atualize a lista de opções no aplicativo. Os perfis ficam em `playback-profiles.json` ao lado do arquivo definido em `CACHE_DB_PATH`.
+
+Para usar o Nuvio na LG, configure um servidor acessível na rede doméstica e use `http://IP-DO-PC:8001/manifest.json` no addon da TV. Na TV, `127.0.0.1` aponta para a própria TV. O parâmetro `PANEL_TV_PORT` seleciona o perfil para as requisições que chegam nessa porta. A configuração do painel por si só não cria uma interface de rede. Todos os clientes nessa porta compartilham o perfil da TV.
+
+### Modelos de exibição
+
+Em **Exibição**, use **Importar JSON** para conferir a prévia antes de salvar. **Exportar JSON** baixa o modelo em `formatter.json`. Para levar filtros e prioridades junto, exporte o perfil completo. Exemplo de modelo compatível
+
+```json
+{
+  "name": "{addon.name} · {stream.resolution}",
+  "description": "{stream.title} {stream.seasonEpisode::join(' ')}\n{stream.languages::join('/')} · {stream.indexer}"
+}
+```
+
+O importador aceita até 64 KB, com até 8.192 caracteres em cada campo. O servidor valida as variáveis e um subconjunto de expressões declarativas, incluindo condições, `join`, `replace`, `truncate`, `title` e `time`. Expressões desconhecidas geram erro. Metadados ausentes podem deixar campos vazios. Os modelos personalizam as opções de torrent e Real-Debrid. Links diretos preservam as instruções de acesso da fonte. Os filtros usam os metadados originais, mesmo quando o texto do modelo muda.
 
 ## ✨ Destaques
 

@@ -97,6 +97,7 @@ def _parse(row: dict) -> tuple | None:
         "BeTor",
         row.get("torrent_num_seeds"),
         size_bytes=row.get("torrent_size"),
+        explicit_br="pt-br" in languages,
         audio_languages=languages,
         quality=release_quality(name),
         seed_record_updated=timestamp,

@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
 from app.audio import DEFAULT_AUDIO, LANGUAGE_NAMES
@@ -281,7 +281,21 @@ def _build_config_html() -> str:
 
 
 @router.get("/configure", response_class=HTMLResponse)
-async def configure_page() -> HTMLResponse:
+async def configure_page(request: Request):
+    from fastapi.responses import FileResponse
+
+    from app.routes.panel import STATIC, local
+
+    if local(request):
+        return FileResponse(STATIC / "index.html", headers={
+            "Cache-Control":"no-store", "X-Frame-Options":"DENY",
+            "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        })
+    return await classic_page()
+
+
+@router.get("/configure/classic", response_class=HTMLResponse)
+async def classic_page() -> HTMLResponse:
     """Pagina de configuracao do addon."""
     return HTMLResponse(content=_build_config_html())
 

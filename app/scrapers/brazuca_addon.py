@@ -149,6 +149,7 @@ class BrazilianAddonScraper(BaseScraper):
             source=self.name,
             size=size,
             seeders=int(seeds[1]) if seeds else None,
+            explicit_br="pt-br" in release_audio(metadata, infer=False)[0],
             audio_languages=languages,
             dubbed=dubbed,
             dual_audio=dual,

@@ -53,6 +53,7 @@ from app.services.labeler import (
 )
 from app.services.mega import MegaError, mega_library, parse_folder_link
 from app.services.mega_playback import make_play_token as make_mega_token
+from app.services.panel import IDS, Preferences, accepts_link, display, rank_torrents
 from app.services.public_drive import matches as public_drive_matches
 from app.services.user_addons import AddonError, user_addons
 
@@ -534,6 +535,14 @@ class StreamAggregator:
                         data = r.json()
                         meta = data.get("meta", {})
                         nome = meta.get("name", "")
+                        if settings.ENABLE_LOCAL_PANEL and isinstance(nome, str) and nome:
+                            runtime = re.fullmatch(r"(\d{1,4}) min", str(meta.get("runtime", "")))
+                            await self._gravar_best_effort(
+                                f"panel-meta:{type}:{imdb_id}",
+                                {"title": nome[:200], "year": parse_year(meta.get("year")),
+                                 "duration": int(runtime[1])*60 if runtime and type=="movie" else None},
+                                86400, req_id,
+                            )
                         if content_type == "movie" and (
                             settings.ENABLE_TORRENTSCSV or settings.ENABLE_TORRENTSDB or settings.ENABLE_BETOR
                         ):
@@ -673,6 +682,7 @@ class StreamAggregator:
         season: int | None,
         episode: int | None,
         selected_sources: frozenset[str] | None,
+        raw: bool = False,
     ) -> list[TorrentResult]:
         await self._acquire_search_slot(req_id)
         try:
@@ -714,6 +724,7 @@ class StreamAggregator:
                     req_id,
                     "ptbr",
                     remaining,
+                    raw=raw,
                     original_title=titulo_original,
                     season=season,
                     episode=episode,
@@ -728,7 +739,7 @@ class StreamAggregator:
             remaining = self._budget_para_scrapers(t_start)
             strong = sum("pt-br" in t.audio_languages and _availability(t) == 0
                          for t in resultado.torrents)
-            if expansion and strong < 3 and remaining > 0.1:
+            if expansion and (raw or strong < 3) and remaining > 0.1:
                 # Um release do Índice BR, já validado por IMDb, pode trazer o
                 # título local que falta no Cinemeta mesmo sem chave do TMDB.
                 local_title = titulo_ptbr
@@ -743,10 +754,10 @@ class StreamAggregator:
                 extra = await self._run_scrapers(
                     local_title, imdb_id, type, req_id, "expansion", min(remaining, 2.5),
                     season=season, episode=episode, selected_sources=expansion,
-                    original_title=titulo_original,
+                    original_title=titulo_original, raw=raw,
                 )
                 resultado = resultado.combinar(
-                    extra, self._deduplicate(resultado.torrents + extra.torrents)
+                    extra, (resultado.torrents + extra.torrents) if raw else self._deduplicate(resultado.torrents + extra.torrents)
                 )
                 remaining = self._budget_para_scrapers(t_start)
             # Muitos resultados estrangeiros não devem encerrar a busca brasileira.
@@ -769,12 +780,12 @@ class StreamAggregator:
                     remaining,
                     season=season,
                     episode=episode,
-                    skip_query_independent=True,
+                    skip_query_independent=True, raw=raw,
                     selected_sources=first,
                 )
                 resultado = resultado.combinar(
                     extras,
-                    self._deduplicate(resultado.torrents + extras.torrents),
+                    (resultado.torrents + extras.torrents) if raw else self._deduplicate(resultado.torrents + extras.torrents),
                 )
             elif n_br < 3 and titulo_original != titulo_ptbr:
                 logger.warning(
@@ -805,6 +816,7 @@ class StreamAggregator:
         episode: int | None = None,
         selected_sources: frozenset[str] | None = None,
         preferred_audio: AudioPreference = DEFAULT_AUDIO,
+        preferences: Preferences | None = None,
         drive_connection_id: str | None = None,
         mega_links: tuple[str, ...] = (),
         addon_urls: tuple[str, ...] = (),
@@ -861,7 +873,7 @@ class StreamAggregator:
                 imdb_id, type, req_id, stremio_id, rd_token, rd_config_id,
                 include_p2p, request_base_url, season, episode, selected_sources,
                 preferred_audio, t_start=t_start, direct_task=direct_task,
-                drive_task=drive_task,
+                drive_task=drive_task, preferences=preferences,
             )
         except BaseException:
             for task in (direct_task, drive_task):
@@ -886,6 +898,7 @@ class StreamAggregator:
         t_start: float | None = None,
         direct_task: asyncio.Task[list[StreamResult]] | None = None,
         drive_task: asyncio.Task[list[StreamResult]] | None = None,
+        preferences: Preferences | None = None,
     ) -> list[StreamResult]:
         """Corpo de get_streams; ver a docstring dele."""
         assert t_start is not None
@@ -894,50 +907,77 @@ class StreamAggregator:
             f"(season={season}, episode={episode}, budget={settings.REQUEST_BUDGET_SECONDS}s)"
         )
 
-        cache_key = f"streams:{STREAM_CACHE_VERSION}:{imdb_id}:{type}"
-        if season is not None and episode is not None:
-            cache_key = f"{cache_key}:{season}:{episode}"
-        # A chave do cache de torrents ignora as fontes diretas: marcar ou
-        # desmarcar o Internet Archive (vídeo) não deve invalidar a busca P2P.
-        torrent_selected = (
-            selected_sources & TORRENT_SOURCE_IDS if selected_sources is not None else None
-        )
-        if torrent_selected is not None:
-            source_key = ",".join(ordered_source_ids(torrent_selected)) or "none"
-            cache_key = f"{cache_key}:sources={source_key}"
-
-        if (torrent_selected is None or "betor" in torrent_selected) and settings.ENABLE_BETOR:
-            for scraper in self.scrapers:
-                if isinstance(scraper, BeTorScraper):
-                    # Não reutilizar resultados anteriores à validação de identidade.
-                    cache_key += ":betor=v2-" + scraper.catalog_status.get("generation", "pending")
-        if torrent_selected is not None and not torrent_selected:
-            torrent_results: list[TorrentResult] | None = []
-        else:
-            torrent_results = await self._get_cached_torrents(cache_key, req_id)
-
-        if torrent_results is None:
-            torrent_results = await self._singleflight(
-                cache_key,
-                lambda: self._search_and_cache(
-                    cache_key=cache_key,
-                    imdb_id=imdb_id,
-                    type=type,
-                    req_id=req_id,
-                    t_start=t_start,
-                    season=season,
-                    episode=episode,
-                    selected_sources=torrent_selected,
-                ),
+        async def catalog(selected_sources):
+            cache_key = f"streams:{STREAM_CACHE_VERSION}:{imdb_id}:{type}"
+            if season is not None and episode is not None:
+                cache_key = f"{cache_key}:{season}:{episode}"
+            # A chave do cache de torrents ignora as fontes diretas: marcar ou
+            # desmarcar o Internet Archive (vídeo) não deve invalidar a busca P2P.
+            torrent_selected = (
+                selected_sources & TORRENT_SOURCE_IDS if selected_sources is not None else None
             )
+            if torrent_selected is not None:
+                source_key = ",".join(ordered_source_ids(torrent_selected)) or "none"
+                cache_key = f"{cache_key}:sources={source_key}"
+            if preferences:
+                cache_key += ":panel-raw-v1"
+            if (torrent_selected is None or "betor" in torrent_selected) and settings.ENABLE_BETOR:
+                for scraper in self.scrapers:
+                    if isinstance(scraper, BeTorScraper):
+                        # Não reutilizar resultados anteriores à validação de identidade.
+                        cache_key += ":betor=v2-" + scraper.catalog_status.get("generation", "pending")
+            if torrent_selected is not None and not torrent_selected:
+                torrent_results: list[TorrentResult] | None = []
+            else:
+                torrent_results = await self._get_cached_torrents(cache_key, req_id)
+            if torrent_results is None:
+                torrent_results = await self._singleflight(
+                    cache_key,
+                    lambda: self._search_and_cache(
+                        cache_key=cache_key,
+                        imdb_id=imdb_id,
+                        type=type,
+                        req_id=req_id,
+                        t_start=t_start,
+                        season=season,
+                        episode=episode,
+                        selected_sources=torrent_selected, raw=preferences is not None,
+                    ),
+                )
+            return torrent_results
+
+        meta = {}
+        if preferences:
+            available = TORRENT_SOURCE_IDS if selected_sources is None else selected_sources
+            primary = preferences.sources(0) & available
+            reserve = preferences.sources(1) & available
+            candidates = await catalog(primary)
+            favorite = next((scraper.name for flag, scraper in SCRAPER_REGISTRY
+                             if SOURCE_ID_BY_FLAG[flag] == IDS[preferences.favorite]), "")
+
+            def apply_profile(items):
+                safe = [t for t in items if rd_token or _p2p_safe_for_request(t,type,season,episode)]
+                if preferences.dedup:
+                    safe = self._deduplicate(safe)
+                return rank_torrents(preferences,safe,favorite)
+
+            torrent_results = apply_profile(candidates)
+            if reserve and len(torrent_results) < preferences.backup and self._budget_para_scrapers(t_start)>MIN_BUDGET_SCRAPERS:
+                backups = await catalog(reserve)
+                torrent_results = apply_profile(candidates + backups)
+            meta = await cache.get(f"panel-meta:{type}:{imdb_id}") or {}
+        else:
+            torrent_results = await catalog(selected_sources)
 
         # Ordena os torrents uma vez. No modo híbrido, cada torrent elegível
         # pode gerar duas opções: uma via RD e outra via P2P.
         pares = [(torrent, bool(rd_token and torrent.magnet)) for torrent in torrent_results]
-        torrents_ordenados = [torrent for torrent, _ in _sort_streams(pares, preferred_audio)]
+        torrents_ordenados = torrent_results if preferences else [torrent for torrent, _ in _sort_streams(pares, preferred_audio)]
 
         max_streams = max(1, settings.MAX_STREAMS_PER_REQUEST)
         # No modo híbrido cada torrent pode virar duas entradas (RD + P2P).
+        if preferences:
+            max_streams = min(max_streams,preferences.limit)
         # Limitar torrents ANTES do loop também limita play sessions/SQLite.
         max_torrents = max_streams // 2 if rd_token and include_p2p else max_streams
         max_torrents = max(1, max_torrents)
@@ -952,6 +992,13 @@ class StreamAggregator:
         p2p_streams: list[StreamResult] = []
         play_sessions_count = 0
         p2p_suppressed_count = 0
+
+        def format_item(torrent, **kwargs):
+            result = self._formatar_stream(torrent=torrent, **kwargs)
+            if preferences:
+                kind = "p2p" if result.infoHash else "debrid"
+                result.name,result.title=display(preferences,torrent,meta,kind,season,episode)
+            return result
 
         for torrent in torrents_ordenados:
             p2p_safe = _p2p_safe_for_request(torrent, type, season, episode)
@@ -996,7 +1043,7 @@ class StreamAggregator:
             if sessao_gravada:
                 base = request_base_url or settings.BASE_URL
                 rd_streams.append(
-                    self._formatar_stream(
+                    format_item(
                         torrent=torrent,
                         has_play_url=True,
                         stream_url=f"{base}/play/{play_id}",
@@ -1006,7 +1053,7 @@ class StreamAggregator:
 
                 if include_p2p and p2p_safe:
                     p2p_streams.append(
-                        self._formatar_stream(
+                        format_item(
                             torrent=torrent,
                             has_play_url=False,
                             p2p_label=True,
@@ -1018,7 +1065,7 @@ class StreamAggregator:
                 # Sem token, ou quando uma fonte não trouxe magnet, mantém o
                 # fallback P2P existente somente quando o arquivo é inequívoco.
                 p2p_streams.append(
-                    self._formatar_stream(
+                    format_item(
                         torrent=torrent,
                         has_play_url=False,
                     )
@@ -1045,12 +1092,16 @@ class StreamAggregator:
             except Exception as exc:
                 logger.warning(f"[{req_id}] [DIRECT] falhou: {exc}")
                 direct_streams = []
+            if preferences:
+                direct_streams = [s for s in direct_streams if accepts_link(preferences,s)]
             streams = streams + direct_streams
             direct_count = len(direct_streams)
 
         # O visualizador externo nunca substitui uma opção de reprodução direta.
         if settings.ENABLE_PUBLIC_DRIVE:
             external = public_drive_matches(imdb_id, type, season, episode)
+            if preferences:
+                external = [s for s in external if accepts_link(preferences,s)]
             streams[1:1] = external
 
         # Os arquivos do próprio usuário vão no topo: são o que ele quer ver.
@@ -1065,9 +1116,13 @@ class StreamAggregator:
             except Exception as exc:
                 logger.warning(f"[{req_id}] [DRIVE] falhou: {exc.__class__.__name__}")
                 drive_streams = []
+            if preferences:
+                drive_streams = [s for s in drive_streams if accepts_link(preferences,s)]
             streams = drive_streams + streams
             drive_count = len(drive_streams)
 
+        if preferences:
+            streams = streams[:max_streams]
         elapsed_total = (time.monotonic() - t_start) * 1000
         logger.info(
             f"[{req_id}] Concluído: {len(streams)} streams "
@@ -1449,6 +1504,7 @@ class StreamAggregator:
         season: int | None = None, episode: int | None = None,
         skip_query_independent: bool = False,
         original_title: str | None = None,
+        raw: bool = False,
         selected_sources: frozenset[str] | None = None,
     ) -> ScrapeOutcome:
         """
@@ -1628,7 +1684,7 @@ class StreamAggregator:
 
         await self._persist_health()
         return ScrapeOutcome(
-            torrents=self._deduplicate(todos),
+            torrents=todos if raw else self._deduplicate(todos),
             ok_sources=fontes_ok,
             failed_sources=fontes_com_falha,
             skipped_sources=pulados,
@@ -1789,6 +1845,7 @@ class StreamAggregator:
             languages = updates["audio_languages"]
             if "pt" in languages and ("pt-br" in languages or "pt-pt" in languages):
                 languages.remove("pt")
+            updates["explicit_br"] = existing.explicit_br or torrent.explicit_br
             updates["dual_audio"] = existing.dual_audio or torrent.dual_audio
             updates["movie_language"] = existing.movie_language or torrent.movie_language
             updates["media_tags"] = list(dict.fromkeys(

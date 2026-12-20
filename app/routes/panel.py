@@ -1,0 +1,109 @@
+"""Management is opt-in, local to the PC and never exposed by the TV listener."""
+
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field, ValidationError
+
+from app.models.config import settings
+from app.routes.configure import _get_scraper_entries
+from app.services.formatter import Formatter
+from app.services.panel import IDS, PanelState
+
+router = APIRouter()
+STATIC = Path(__file__).resolve().parents[1] / "panel"
+LOOPBACK = {"127.0.0.1", "::1"}
+
+
+def local(request: Request):
+    server = request.scope.get("server")
+    return bool(
+        settings.ENABLE_LOCAL_PANEL
+        and request.client
+        and request.client.host in LOOPBACK
+        and server
+        and server[0] in LOOPBACK
+        and request.url.hostname in (*LOOPBACK, "localhost")
+    )
+
+
+def selected_profile(request: Request):
+    if not settings.ENABLE_LOCAL_PANEL:
+        return None
+    server = request.scope.get("server")
+    tv = bool(server and server[1] == settings.PANEL_TV_PORT)
+    if not tv and not local(request):
+        return None
+    state = PanelState.load()
+    return state.profiles.get(state.tv if tv else state.pc)
+
+
+def check(request):
+    if not local(request):
+        raise HTTPException(404)
+    origin = request.headers.get("origin")
+    if (
+        request.headers.get("sec-fetch-site", "same-origin") != "same-origin"
+        or (origin and origin != str(request.base_url).rstrip("/"))
+        or request.headers.get("x-tupistream") != "panel-v2"
+        or (request.method == "POST" and not origin)
+    ):
+        raise HTTPException(403)
+
+
+async def read(request, model):
+    check(request)
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 524288:
+            raise HTTPException(413)
+        body.extend(chunk)
+    try:
+        return model.model_validate_json(body)
+    except ValidationError as exc:
+        error = exc.errors(include_input=False, include_url=False)[0]
+        raise HTTPException(
+            422,
+            "Confira o formato de " + ".".join(map(str, error["loc"])) + ". " + error["msg"][:140],
+        ) from None
+
+
+@router.get("/panel/assets/{filename}")
+async def asset(filename: str, request: Request):
+    if not local(request) or filename not in {
+        "panel.css",
+        "panel.js",
+        "figtree.woff2",
+        "barlow.woff2",
+        "logo.jpg",
+    }:
+        raise HTTPException(404)
+    return FileResponse(STATIC / filename)
+
+
+@router.get("/panel/state")
+async def state(request: Request, response: Response):
+    check(request)
+    response.headers["Cache-Control"] = "no-store"
+    active, inactive = _get_scraper_entries()
+    catalog = {s["id"]: s for s in active + inactive}
+    return {"state": PanelState.load(), "sources": [catalog[k] for k in IDS]}
+
+
+@router.post("/panel/state")
+async def save(request: Request):
+    data = await read(request, PanelState)
+    data.save()
+    return {"ok": True}
+
+
+class Sample(BaseModel):
+    formatter: Formatter
+    rows: list[dict] = Field(max_length=40)
+
+
+@router.post("/panel/preview")
+async def preview(request: Request):
+    sample = await read(request, Sample)
+    return [sample.formatter.format(fields) for fields in sample.rows]

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>TupiStream — Preferências de reprodução</title>
+    <link rel="stylesheet" href="/panel/assets/panel.css" />
+  </head>
+  <body>
+    <header>
+      <div class="flex topleft">
+        <button
+          class="mobile flat"
+          id="menu"
+          aria-label="Abrir menu"
+          data-ic="menu"
+        ></button>
+        <div class="brand">
+          <i class="bird"></i><b>Tupi<em>Stream</em></b>
+        </div>
+        <span class="trail">Preferências</span>
+      </div>
+      <div class="ctas">
+        <span id="saveNote">Carregando…</span
+        ><button class="mutebtn" id="discard">Desfazer</button
+        ><select id="dest" aria-label="Aplicar ao salvar">
+          <option value="both">PC e TV</option>
+          <option value="pc">Só no PC</option>
+          <option value="tv">Só na TV</option>
+          <option value="none">Só guardar</option></select
+        ><button class="primary" id="save" disabled>Salvar perfil</button>
+      </div>
+    </header>
+    <div id="mobilebar">
+      <button id="mobilepage"></button
+      ><button class="smallbtn" id="jump"></button>
+    </div>
+    <main>
+      <aside id="side">
+        <div class="menuhead">
+          <span class="profilelabel">Perfil de reprodução</span
+          ><button
+            class="flat mobile"
+            id="hide"
+            aria-label="Fechar menu"
+            data-ic="x"
+          ></button>
+        </div>
+        <button id="profiles" class="profileselect"></button>
+        <div id="targets"></div>
+        <nav id="nav"></nav>
+        <div class="spacer"></div>
+        <div class="footnav">
+          <a class="classic" href="/configure/classic">Instalação e contas ↗</a
+          ><button class="navitem" id="files" data-ic="file">
+            Gerenciar perfis</button
+          ><button class="navitem" id="guide" data-ic="help">
+            Guia do painel
+          </button>
+        </div>
+      </aside>
+      <section id="editor" aria-label="Preferências"></section>
+      <section id="preview" aria-label="Prévia das opções">
+        <div class="monitor">
+          <div class="previewbar">
+            <b
+              >Prévia
+              <small class="quiet" style="font-weight: 450"
+                >· simulação</small
+              ></b
+            >
+            <div class="seg">
+              <button data-client="Nuvio">Nuvio</button
+              ><button data-client="Stremio">Stremio</button>
+            </div>
+          </div>
+          <div class="feature" id="feature"></div>
+          <div class="resulthead">
+            <span aria-live="polite" id="count"></span
+            ><button id="diagnose" class="smallbtn"></button>
+          </div>
+          <div id="results"></div>
+          <p class="note">
+            Simulação com dados da captura e exemplos fictícios. O aplicativo
+            controla a aparência final.
+          </p>
+        </div>
+      </section>
+    </main>
+    <dialog id="modal" aria-labelledby="dlgtitle">
+      <div class="spread">
+        <h2 id="dlgtitle"></h2>
+        <button
+          class="flat"
+          id="close"
+          aria-label="Fechar"
+          data-ic="x"
+        ></button>
+      </div>
+      <div id="dlgcontent"></div>
+    </dialog>
+    <div id="toast" role="status" class="toast" hidden></div>
+    <input
+      type="file"
+      accept=".json,application/json"
+      id="formatFile"
+      hidden
+    /><input type="file" accept=".json,application/json" id="upload" hidden />
+    <script src="/panel/assets/panel.js"></script>
+  </body>
+</html>
