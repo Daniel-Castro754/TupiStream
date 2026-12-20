@@ -4,9 +4,24 @@
 
 # Tupi Stream 🇧🇷
 
-> Seu agregador comunitário PT-BR para Stremio.
+> Addon comunitário PT-BR para **Stremio e Nuvio**.
 
-Tupi Stream reúne múltiplas fontes de filmes e séries em português brasileiro e organiza os resultados para uso no Stremio, com suporte a P2P e integração opcional com Real-Debrid.
+O Tupi Stream reúne opções de reprodução para filmes e séries, prioriza o áudio em português brasileiro e mostra as informações que cada fonte fornece. **O mesmo link de instalação funciona no Stremio e no Nuvio Desktop para Windows.**
+
+## Instalação no Stremio e no Nuvio
+
+1. Abra `/configure` no servidor do Tupi Stream. Se ele roda neste computador na porta padrão, acesse [a configuração local](http://127.0.0.1:8000/configure).
+2. Escolha **Português (Brasil)** e as fontes desejadas. Para priorizar dublagens, inclua **Índice BR** e **MicoLeão Dublado**.
+3. Clique em **Gerar link de instalação** e siga as instruções do seu aplicativo.
+
+| Aplicativo | Como instalar |
+|---|---|
+| **Stremio** | Clique em **Instalar no Stremio** e confirme no aplicativo. Para a versão web, use **Instalar no Stremio Web**. |
+| **Nuvio Desktop (Windows)** | Clique em **Copiar URL**. No Nuvio, abra **Configurações → Mídia → Conteúdo e descoberta → Addons**. Cole o link em **URL do addon** e clique em **Instalar addon**. |
+
+No Nuvio, mantenha o catálogo e as legendas que você já usa. O Tupi Stream adiciona opções de reprodução à ficha de cada título. Em **Configurações → Mídia → Reprodução**, ative **Streaming P2P** para reproduzir torrents. Em **Áudio → Idioma de áudio preferido**, escolha **Português (Brasil)** para priorizar essa faixa nos arquivos com mais de um idioma.
+
+O endereço `127.0.0.1` funciona no computador que executa o servidor. Mantenha o Tupi Stream em execução ao usar qualquer um dos aplicativos. Para compartilhar o addon, envie a página `/configure` e preserve a privacidade do seu link de instalação.
 
 ## ✨ Destaques
 
@@ -158,11 +173,9 @@ Qualquer addon Stremio com recurso `stream` serve. Habilite no servidor com
 - `USER_ADDON_TIMEOUT_SECONDS` (padrão 4) limita cada consulta.
 - Não foi validado contra addons reais neste ambiente: teste com a sua URL em `/configure`.
 
-### Como priorizar áudio em português brasileiro
+## Como priorizar áudio em português brasileiro
 
-1. Abra a página `/configure` da instância e selecione **Português (Brasil)** na preferência de áudio. O Stremio não envia a preferência do player na consulta do addon.
-2. Marque **Índice BR** e **MicoLeão Dublado**. Mantenha as demais fontes desejadas. Para usar Real-Debrid, configure o token nessa página.
-3. Clique em **Instalar no Stremio**. Quem usa o manifesto geral `/manifest.json` já recebe as novas fontes habilitadas no servidor. Instalações com seleção de fontes na URL preservam essa seleção e precisam ser reconfiguradas para incluir as novas opções.
+A preferência definida em `/configure` ordena as opções no Stremio e no Nuvio. O player escolhe a faixa de áudio durante a reprodução. Quem usa o manifesto geral `/manifest.json` já recebe as novas fontes habilitadas no servidor. Para mudar o idioma ou as fontes de um link personalizado, gere e instale um novo link.
 
 Para atualizar uma instalação local sem reinstalar o addon, o administrador pode habilitar `UPGRADE_LEGACY_BR_PRESETS=true` no `.env` e reiniciar o servidor. Essa opção vem desligada. Ela acrescenta Índice BR e MicoLeão somente aos links P2P sem idioma explícito que usam a lista padrão de cinco fontes ou a lista completa de dez fontes da versão 1.3.0. As URLs novas de `/configure` incluem o idioma e respeitam exatamente as caixas marcadas. A migração não altera seleções personalizadas nem configurações Real-Debrid.
 
@@ -176,7 +189,7 @@ Consulte `/health` para ver a última resposta de cada fonte. **Disponível** na
 
 ### P2P gratuito
 
-Sem token Real-Debrid, o addon envia o `infoHash` ao Stremio e o cliente tenta reproduzir o conteúdo pelo swarm.
+Sem token Real-Debrid, o Tupi Stream envia o `infoHash` do torrent ao Stremio ou ao Nuvio. O aplicativo usa esse identificador para buscar o conteúdo na rede P2P.
 
 ### Real-Debrid
 
@@ -295,7 +308,7 @@ docker run -p 8000:8000 -v $(pwd)/data:/app/data tupistream
 ## 🧠 Arquitetura
 
 ```text
-Stremio
+Stremio ou Nuvio
   ↓
 /stream/{type}/{imdb_id}
   ↓
@@ -314,7 +327,7 @@ RealDebridService (opcional)
   ↓
 Ordenação e rotulagem dos resultados
   ↓
-Stremio
+Stremio ou Nuvio
 ```
 
 ## 🗂️ Estrutura

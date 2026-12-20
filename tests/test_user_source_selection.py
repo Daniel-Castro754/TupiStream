@@ -193,6 +193,15 @@ class TestSelectedRoutes:
 
 
 class TestConfigureSourcePicker:
+    def test_mesmo_link_para_stremio_e_nuvio(self):
+        html = _build_config_html()
+        assert "Compatível com Stremio e Nuvio" in html
+        assert html.count('id="manifest-url"') == 1
+        assert 'id="btn-stremio"' in html and 'id="btn-web"' in html
+        assert 'id="btn-copy"' in html
+        assert "Conteúdo e descoberta → Addons" in html
+        assert "Streaming P2P" in html
+
     def test_renderiza_toggle_para_todas_as_fontes(self):
         html = _build_config_html()
         assert html.count('class="source-toggle"') == 15
