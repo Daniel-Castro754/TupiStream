@@ -3,6 +3,8 @@
 import asyncio
 import json
 import re
+import time
+from collections import OrderedDict
 from urllib.parse import urlencode
 
 from app.audio import language_code, release_audio
@@ -26,6 +28,11 @@ class IndexBrScraper(BaseScraper):
     USES_TEXT_QUERY = False
     stability = "variável"
 
+    def __init__(self):
+        super().__init__()
+        self._recent: OrderedDict[str, tuple[float, list[TorrentResult]]] = OrderedDict()
+        self._locks = [asyncio.Lock() for _ in range(32)]
+
     async def search(
         self, query: str, imdb_id: str, type: str,
         season: int | None = None, episode: int | None = None,
@@ -34,6 +41,26 @@ class IndexBrScraper(BaseScraper):
             return []
         if type == "series" and (season is None or episode is None):
             return []
+        # O índice responde por obra, inclusive para séries. Compartilhar
+        # apenas a resposta bruta validada e filtrar o episódio a cada pedido.
+        async with self._locks[hash(imdb_id) % len(self._locks)]:
+            stamp, cached = self._recent.get(imdb_id, (0, []))
+            if imdb_id not in self._recent or time.monotonic() - stamp > 300:
+                items = await self._load(imdb_id)
+                if not self.last_error:
+                    self._recent[imdb_id] = (time.monotonic(), items)
+                    self._recent.move_to_end(imdb_id)
+                    if len(self._recent) > 64:
+                        self._recent.popitem(last=False)
+                elif time.monotonic() - stamp < 900:
+                    items = cached
+            else:
+                items = cached
+        if type == "series":
+            return [t for t in items if matches_explicit_episode(t.title, season, episode)]
+        return items.copy()
+
+    async def _load(self, imdb_id: str) -> list[TorrentResult]:
         limit = min(100, settings.MAX_UPSTREAM_STREAMS)
         params = urlencode({"q": imdb_id, "limit": limit})
         try:
@@ -61,9 +88,6 @@ class IndexBrScraper(BaseScraper):
                 continue
             torrent = self._parse(item, imdb_id)
             if torrent is None:
-                continue
-            # O índice não fornece fileIdx para os pacotes de temporada.
-            if type == "series" and not matches_explicit_episode(torrent.title, season, episode):
                 continue
             torrents.append(torrent)
         return torrents

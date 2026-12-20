@@ -73,7 +73,7 @@ class BrazilianAddonScraper(BaseScraper):
 
         # Limita ANTES de criar TorrentResult. Uma origem comprometida ou com
         # bug não pode nos fazer instanciar/deduplicar milhares de objetos.
-        streams = streams[: settings.MAX_UPSTREAM_STREAMS]
+        streams = self._select_streams(streams, type, season, episode)
 
         for stream in streams:
             if not isinstance(stream, dict):
@@ -92,6 +92,9 @@ class BrazilianAddonScraper(BaseScraper):
 
         logger.info(f"[{self.name}] Encontrados {len(resultados)} torrents para '{stremio_id}'")
         return resultados
+
+    def _select_streams(self, streams, content_type, season, episode):
+        return streams[: settings.MAX_UPSTREAM_STREAMS]
 
     def _parsear_stream(self, stream: dict) -> TorrentResult | None:
         """Só aceita torrents com BTIH válido. Nunca abre uma URL da resposta."""

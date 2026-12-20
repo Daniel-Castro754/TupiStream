@@ -25,6 +25,18 @@ SCRAPER_UI_INFO: dict[str, dict[str, str]] = {
         "emoji": "&#x1F50E;",
         "description": "Índice brasileiro por IMDb. Somente opções com indicação de áudio PT-BR.",
     },
+    "ENABLE_TORRENTSCSV": {
+        "emoji": "&#x1F50D;",
+        "description": "Busca complementar por título e ano ou episódio. Indica a idade da contagem.",
+    },
+    "ENABLE_TORRENTSDB": {
+        "emoji": "&#x1F4C2;",
+        "description": "Busca complementar por IMDb com identificação de episódios e seeders estimados.",
+    },
+    "ENABLE_BETOR": {
+        "emoji": "&#x1F1E7;&#x1F1F7;",
+        "description": "Índice brasileiro local atualizado em segundo plano a cada seis horas.",
+    },
     "ENABLE_MICOLEAO": {
         "emoji": "&#x1F981;",
         "description": "Filmes por ID IMDb. A fonte diferencia Dublado e Dual Áudio.",
@@ -56,14 +68,6 @@ SCRAPER_UI_INFO: dict[str, dict[str, str]] = {
     "ENABLE_TMDB_WATCH": {
         "emoji": "&#x1F4FA;",
         "description": "Mostra onde o título está disponível grátis (ou com anúncios) no Brasil, como Pluto TV e Plex. Abre no navegador. Dados do JustWatch via TMDB; este produto usa a API do TMDB mas não é endossado nem certificado por ele. Exige token do TMDB no servidor.",
-    },
-    "ENABLE_TORRENTSCSV": {
-        "emoji": "&#x1F4D1;",
-        "description": "Busca por título no índice público Torrents-CSV. Em piloto: pode trazer opções extras, mas sem confirmação de idioma por IMDb.",
-    },
-    "ENABLE_TORRENTSDB": {
-        "emoji": "&#x1F5C3;",
-        "description": "Addon TorrentsDB por ID IMDb, filmes e episódios. Catálogo internacional; poucas opções com indicação de PT-BR. Em piloto.",
     },
     "ENABLE_TORRENT_GALAXY": {
         "emoji": "&#x1F6E1;",
@@ -99,25 +103,26 @@ SOURCE_TYPE_BY_FLAG = {
     "ENABLE_COMANDO_FILMES": "WordPress / HTML",
     "ENABLE_HDR_TORRENT": "WordPress / HTML",
     "ENABLE_INDEX_BR": "Torrent Indexer / JSON",
+    "ENABLE_TORRENTSCSV": "API JSON",
+    "ENABLE_TORRENTSDB": "Addon Stremio / JSON",
+    "ENABLE_BETOR": "Catálogo local / SQLite",
     "ENABLE_MICOLEAO": "Addon Stremio / JSON",
     "ENABLE_TORRENT_GALAXY": "HTML",
     "ENABLE_1337X": "HTML",
     "ENABLE_RUTRACKER": "HTML / fórum",
-    "ENABLE_TORRENTSCSV": "API JSON / busca por título",
-    "ENABLE_TORRENTSDB": "Addon Stremio / JSON",
 }
 
 # Fontes instaveis ficam disponiveis para escolha, mas nao consomem recursos
 # nem entram na URL instalada ate o usuario marca-las explicitamente.
 OPTIONAL_SOURCE_FLAGS = frozenset(
     {
+        "ENABLE_TORRENTSCSV",
+        "ENABLE_TORRENTSDB",
+        "ENABLE_BETOR",
         "ENABLE_HDR_TORRENT",
         "ENABLE_TORRENT_GALAXY",
         "ENABLE_1337X",
         "ENABLE_RUTRACKER",
-        # Em piloto: não entram nas instalações existentes.
-        "ENABLE_TORRENTSCSV",
-        "ENABLE_TORRENTSDB",
         # Vídeo direto: opt-in, para não mudar as instalações existentes.
         "ENABLE_ARCHIVE_VIDEO",
         "ENABLE_COMMONS_VIDEO",
@@ -666,7 +671,8 @@ CONFIG_HTML_TEMPLATE = """\
         indica dois idiomas. Sem os códigos, a fonte só informou que há duas faixas.
         <strong>Filme EN</strong> é o idioma cadastrado para a obra. A faixa do arquivo pode variar.</p>
         <p>As demais tags mostram resolução, HDR, codec, áudio, número de seeders (👥),
-        tamanho e fonte quando disponíveis.</p>
+        tamanho e fonte quando disponíveis. “Estim.” indica uma estimativa e “histórico”
+        indica dados com mais de 24 horas. Sem número, a fonte não informou a contagem.</p>
       </details>
     </div>
     <div class="form-group">

@@ -18,6 +18,7 @@ from app.routes.drive_auth import router as drive_auth_router
 from app.routes.drive_play import router as drive_play_router
 from app.routes.mega_check import router as mega_check_router
 from app.routes.mega_play import router as mega_play_router
+from app.routes.public_drive import router as public_drive_router
 from app.routes.stream import (
     SourceIdsPath,
     aggregator,
@@ -25,6 +26,7 @@ from app.routes.stream import (
     proteger_resposta_com_token,
 )
 from app.routes.stream import router as stream_router
+from app.scrapers.betor import BeTorScraper
 from app.services.cache import cache
 
 # Configura logging
@@ -60,6 +62,8 @@ async def lifespan(app: FastAPI):
     # Startup
     await cache.init()
     await aggregator.restore_health_from_cache()
+    catalogs = [asyncio.create_task(s.maintain()) for s in aggregator.scrapers
+                if isinstance(s, BeTorScraper)]
     janitor = asyncio.create_task(_limpeza_periodica_do_cache())
     logger.info("=" * 50)
     logger.info("🇧🇷 Tupi Stream iniciado!")
@@ -76,6 +80,9 @@ async def lifespan(app: FastAPI):
         #
         # aggregator.close() fecha o httpx.AsyncClient de cada scraper ativo.
         # Vem antes do cache porque os scrapers nao dependem dele aqui.
+        for task in catalogs:
+            task.cancel()
+        await asyncio.gather(*catalogs, return_exceptions=True)
         janitor.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await janitor
@@ -114,6 +121,7 @@ app.include_router(drive_play_router)
 app.include_router(mega_play_router)
 app.include_router(mega_check_router)
 app.include_router(addon_check_router)
+app.include_router(public_drive_router)
 app.include_router(stream_router)
 
 

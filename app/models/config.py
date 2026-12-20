@@ -76,15 +76,19 @@ class Settings(BaseSettings):
     # Fontes verificadas / úteis (ativas por padrão)
     ENABLE_APACHE_TORRENT: bool = True
     ENABLE_COMANDO_FILMES: bool = True
-    # Migração opcional das duas listas P2P geradas na versão 1.3.0.
+    # Migração opcional dos presets P2P brasileiros de 1.3.0 e 1.3.1.
     UPGRADE_LEGACY_BR_PRESETS: bool = False
     ENABLE_INDEX_BR: bool = True
+    ENABLE_TORRENTSCSV: bool = False
+    ENABLE_TORRENTSDB: bool = False
+    ENABLE_BETOR: bool = False
+    ENABLE_PUBLIC_DRIVE: bool = False
+    PUBLIC_DRIVE_PATH: str = "data/public-drive.json"
+    BETOR_DB_PATH: str = "data/betor.db"
+    RANK_BY_AVAILABILITY: bool = True
     ENABLE_BRAZUCA: bool = True
     ENABLE_YTS: bool = True
     ENABLE_ARCHIVE_ORG: bool = True
-    # Fontes em piloto: desligadas por padrão e opt-in em /configure.
-    ENABLE_TORRENTSCSV: bool = False
-    ENABLE_TORRENTSDB: bool = False
 
     # Fontes de vídeo direto (sem torrent). Disponíveis na tela de
     # configuração, mas só rodam quando o usuário as marca.

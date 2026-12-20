@@ -5,4 +5,5 @@ beautifulsoup4
 python-dotenv
 pydantic-settings
 aiosqlite
+ijson>=3.3,<4
 cryptography

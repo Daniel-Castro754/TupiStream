@@ -175,11 +175,41 @@ Qualquer addon Stremio com recurso `stream` serve. Habilite no servidor com
 - `USER_ADDON_TIMEOUT_SECONDS` (padrão 4) limita cada consulta.
 - Não foi validado contra addons reais neste ambiente: teste com a sua URL em `/configure`.
 
+## Fontes complementares e disponibilidade
+
+O Tupi Stream 1.5 usa a mesma resposta de streams no Stremio e no Nuvio.
+Após atualizar as dependências com `python -m pip install -r requirements.txt`, habilite as fontes desejadas no `.env`, reinicie o servidor e selecione as fontes em `/configure`.
+
+```dotenv
+ENABLE_TORRENTSCSV=true
+ENABLE_TORRENTSDB=true
+ENABLE_BETOR=true
+RANK_BY_AVAILABILITY=true
+```
+
+- O BeTor importa metadados para `data/betor.db` em segundo plano. A cada seis horas verifica se há uma geração nova. Uma falha preserva o último índice completo. Confira a geração e o total em `/health`.
+- Se houver menos de três opções PT-BR com cinco ou mais seeders recentes ou estimados, o servidor consulta em paralelo as fontes complementares selecionadas durante até 2,5 segundos, dentro do prazo total. O Torrents-CSV busca filmes por título e ano e séries por episódio. O TorrentsDB consulta por IMDb e prioriza as opções brasileiras antes de limitar os resultados.
+- No P2P, dentro do idioma escolhido, a ordem favorece cinco ou mais seeders, depois um a quatro e depois opções sem informação atual. Zeros informados ficam no fim. A contagem é um indício de disponibilidade. “Estim.” indica que a medição recente não foi comprovada. “Histórico” sinaliza dados com mais de 24 horas. As contagens de fontes diferentes não são somadas.
+- Para voltar à ordem anterior, defina `RANK_BY_AVAILABILITY=false`. As três fontes são independentes e vêm desativadas no servidor por padrão.
+
+## Vídeos públicos do Google Drive
+
+O administrador pode definir `ENABLE_PUBLIC_DRIVE=true` e reiniciar o servidor. Importe links que possam ser compartilhados com todos os usuários desta instância. O índice local `data/public-drive.json` contém nomes e identificadores. Mantenha-o fora do Git.
+
+```shell
+python -m app.import_public_drive "tt1234567=https://drive.google.com/file/d/ID_DO_ARQUIVO/view"
+python -m app.import_public_drive "https://drive.google.com/drive/folders/ID_DA_PASTA" --depth 3
+```
+
+Substitua os exemplos pelo ID IMDb e pelo link público. Para um episódio use `tt1234567:1:2=URL`. O arquivo associado aparece em **Abrir no Drive** na lista do filme ou episódio. A opção abre o visualizador do Google, sujeito aos limites e avisos do Drive. A biblioteca pessoal com autenticação continua separada.
+
+Acesse `/drive-publico` no navegador ou instale o catálogo opcional `/drive-publico/manifest.json`. Ele reúne inclusive vídeos sem IMDb. A importação lê os nomes visíveis nas páginas públicas, sem baixar vídeos. Processa até 40 pastas por origem e 500 vídeos no índice. Listas carregadas dinamicamente podem ficar incompletas. Repetir a importação acrescenta ou atualiza arquivos pelo ID e mantém os registros anteriores.
+
 ## Como priorizar áudio em português brasileiro
 
 A preferência definida em `/configure` ordena as opções no Stremio e no Nuvio. O player escolhe a faixa de áudio durante a reprodução. Quem usa o manifesto geral `/manifest.json` já recebe as novas fontes habilitadas no servidor. Para mudar o idioma ou as fontes de um link personalizado, gere e instale um novo link.
 
-Para atualizar uma instalação local sem reinstalar o addon, o administrador pode habilitar `UPGRADE_LEGACY_BR_PRESETS=true` no `.env` e reiniciar o servidor. Essa opção vem desligada. Ela acrescenta Índice BR e MicoLeão somente aos links P2P sem idioma explícito que usam a lista padrão de cinco fontes ou a lista completa de dez fontes da versão 1.3.0. As URLs novas de `/configure` incluem o idioma e respeitam exatamente as caixas marcadas. A migração não altera seleções personalizadas nem configurações Real-Debrid.
+Para atualizar uma instalação local sem reinstalar o addon, o administrador pode habilitar `UPGRADE_LEGACY_BR_PRESETS=true` no `.env` e reiniciar o servidor. Essa opção vem desligada. Ela acrescenta Índice BR e MicoLeão somente aos links P2P sem idioma explícito que usam a lista padrão de cinco fontes ou a lista completa de dez fontes da versão 1.3.0. Com essa migração ativa, os dois conjuntos equivalentes de 1.3.1 com Índice BR e MicoLeão, inclusive com `/audio/pt-br`, também recebem as três fontes complementares habilitadas. Para preservar exatamente as caixas marcadas em novas instalações, mantenha a migração desativada. Outros conjuntos de fontes, idiomas e configurações Real-Debrid permanecem intactos.
 
 **Dublado PT-BR** significa que a fonte indicou dublagem brasileira. **Dual PT-BR/EN** indica duas faixas identificadas. **Dual** sozinho não garante português. As tags usam os metadados disponíveis e não verificam o áudio por reprodução. A lista prioriza o idioma escolhido, com opções que informam zero seeders no fim.
 

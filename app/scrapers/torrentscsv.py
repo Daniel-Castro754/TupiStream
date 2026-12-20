@@ -1,10 +1,11 @@
 import asyncio
 import json
 import logging
+import re
 import time
 from urllib.parse import quote, urlencode
 
-from app.episode_matching import matches_explicit_episode
+from app.episode_matching import has_explicit_episode_marker, matches_explicit_episode
 from app.info_hash import normalize_info_hash
 from app.media_tags import release_quality, release_tags
 from app.models.config import settings
@@ -51,16 +52,22 @@ class TorrentsCSVScraper(BaseScraper):
         type: str,
         season: int | None = None,
         episode: int | None = None,
+        *, year: int | None = None,
     ) -> list[TorrentResult]:
         if type not in self.SUPPORTED_TYPES or not query.strip() or query == imdb_id:
             return []
         text = query.strip()[:120]
+        if type == "movie" and year:
+            text = f"{text} {year}"
         if type == "series":
             if season is None or episode is None:
                 return []
             text = f"{text} S{season:02d}E{episode:02d}"
 
-        url = f"{self.base_url}/service/search?" + urlencode({"size": PAGE_SIZE, "q": text})
+        # Não solicitar 100 itens para devolver no máximo 30 quando a
+        # consulta já identifica o filme pelo título e pelo ano.
+        page_size = MAX_RESULTS if type == "movie" and year else PAGE_SIZE
+        url = f"{self.base_url}/service/search?" + urlencode({"q": text, "size": page_size})
         timeout = min(self.TIMEOUT_SECONDS, settings.SCRAPER_TIMEOUT_SECONDS)
         try:
             raw = await asyncio.wait_for(self._get_bytes_limited(url, MAX_BODY_BYTES), timeout=timeout)
@@ -80,13 +87,17 @@ class TorrentsCSVScraper(BaseScraper):
             return []
 
         # Com o ano conhecido (cache do Cinemeta), "Dune 1984" não aceita "Dune 2021".
-        year = await self._cached_year(imdb_id)
+        year = year or await self._cached_year(imdb_id)
         relevance_query = f"{query} {year}" if year else query
 
         results: list[TorrentResult] = []
         for item in items[:PAGE_SIZE]:
             torrent = self._parse(item)
             if torrent is None or not is_relevant_release(relevance_query, torrent.title):
+                continue
+            if type == "movie" and has_explicit_episode_marker(torrent.title):
+                continue
+            if re.search(r"\b(?:trailer|soundtrack|OST|sample|extras|legendas|subtitles)\b|\.(?:srt|exe|zip|rar|mp3|flac)$", torrent.title, re.I):
                 continue
             # Sem fileIdx não há como escolher o episódio dentro de um pacote.
             if type == "series" and not matches_explicit_episode(torrent.title, season, episode):
@@ -148,5 +159,8 @@ class TorrentsCSVScraper(BaseScraper):
             source=self.name,
             size=size,
             seeders=seeders,
+            seed_measured_at=(
+                scraped if type(scraped) is int and 0 < scraped <= time.time() else None
+            ),
             media_tags=release_tags(name),
         )

@@ -42,8 +42,8 @@ class TestRankingTorrentMorto:
 
         ordenado = _sort_streams([(desconhecido_4k, False), (vivo_1080p, False)])
 
-        # 4K vence por qualidade — seeders=None não é "morto confirmado"
-        assert ordenado[0][0] is desconhecido_4k
+        # Disponibilidade informada ganha, mas a opção sem dado continua na lista.
+        assert [t for t, _ in ordenado] == [vivo_1080p, desconhecido_4k]
 
     def test_confirmado_em_multiplas_fontes_desempata_antes_de_seeders(self):
         cross_verificado = _torrent(

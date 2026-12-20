@@ -55,7 +55,8 @@ def build_stream_title(torrent: TorrentResult, has_play_url: bool, p2p: bool = F
         tags.insert(0, "Filme " + torrent.movie_language.upper())
     details = []
     if torrent.seeders is not None:
-        details.append(f"👥 {torrent.seeders}")
+        suffix = ("", " estim.", " histórico")[torrent.seed_age_class()]
+        details.append(f"👥 {torrent.seeders}{suffix}")
     if torrent.size:
         details.append(torrent.size)
     details.append(torrent.source)

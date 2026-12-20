@@ -204,12 +204,13 @@ class TestConfigureSourcePicker:
 
     def test_renderiza_toggle_para_todas_as_fontes(self):
         html = _build_config_html()
-        assert html.count('class="source-toggle"') == 17
+        assert html.count('class="source-toggle"') == 18
         for source_id in (
             "apache",
             "comando",
             "hdr",
             "indexbr",
+            "torrentscsv", "torrentsdb", "betor",
             "micoleao",
             "brazuca",
             "yts",
@@ -217,8 +218,6 @@ class TestConfigureSourcePicker:
             "torrentgalaxy",
             "1337x",
             "rutracker",
-            "torrentscsv",
-            "torrentsdb",
         ):
             assert f'data-source-id="{source_id}"' in html
 
@@ -271,6 +270,7 @@ class TestConfigureSourcePicker:
             "ENABLE_COMANDO_FILMES",
             "ENABLE_HDR_TORRENT",
             "ENABLE_INDEX_BR",
+            "ENABLE_TORRENTSCSV", "ENABLE_TORRENTSDB", "ENABLE_BETOR",
             "ENABLE_MICOLEAO",
             "ENABLE_BRAZUCA",
             "ENABLE_YTS",
@@ -312,3 +312,21 @@ async def test_migracao_opcional_dos_presets_p2p(prefix, ids, enabled, upgrade):
         expected.update({"indexbr", "micoleao"})
     assert mocked.await_args.kwargs["selected_sources"] == expected
     assert "var audioPrefix = '/audio/' + language;" in _build_config_html()
+
+
+@pytest.mark.parametrize("lang,expand", [("pt-br", True), ("en", False)])
+async def test_migracao_preset_com_idioma_explicito(lang, expand):
+    ids = "apache,comando,hdr,indexbr,micoleao,brazuca,yts,archive,torrentgalaxy,1337x,rutracker"
+    with (
+        patch("app.routes.stream.settings.UPGRADE_LEGACY_BR_PRESETS", True),
+        patch("app.routes.stream.settings.ENABLE_TORRENTSCSV", True),
+        patch("app.routes.stream.settings.ENABLE_TORRENTSDB", True),
+        patch("app.routes.stream.settings.ENABLE_BETOR", True),
+        patch("app.routes.stream.aggregator.get_streams", AsyncMock(return_value=[])) as mocked,
+    ):
+        response = await _get(f"/audio/{lang}/sources/{ids}/stream/movie/tt1234567.json")
+    assert response.status_code == 200
+    expected = set(ids.split(","))
+    if expand:
+        expected.update({"torrentscsv", "torrentsdb", "betor"})
+    assert mocked.await_args.kwargs["selected_sources"] == expected
