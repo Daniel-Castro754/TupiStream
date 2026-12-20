@@ -82,6 +82,9 @@ class Settings(BaseSettings):
     ENABLE_BRAZUCA: bool = True
     ENABLE_YTS: bool = True
     ENABLE_ARCHIVE_ORG: bool = True
+    # Fontes em piloto: desligadas por padrão e opt-in em /configure.
+    ENABLE_TORRENTSCSV: bool = False
+    ENABLE_TORRENTSDB: bool = False
 
     # Fontes de vídeo direto (sem torrent). Disponíveis na tela de
     # configuração, mas só rodam quando o usuário as marca.

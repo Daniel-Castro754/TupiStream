@@ -47,6 +47,8 @@ O endereço `127.0.0.1` funciona no computador que executa o servidor. Mantenha 
 | 🎞️ YTS | API JSON | Filmes em vários formatos |
 | 📚 Internet Archive | API pública | Domínio público e licenças abertas |
 | TorrentGalaxy, 1337x e RuTracker | HTML | Fontes opcionais, com disponibilidade variável |
+| 📑 Torrents-CSV | API JSON | Piloto (`ENABLE_TORRENTSCSV`, desligada por padrão): busca por título, sem confirmação por IMDb; contagens de seeders com mais de 30 dias viram "desconhecido" |
+| 🗃️ TorrentsDB | Addon Stremio | Piloto (`ENABLE_TORRENTSDB`, desligada por padrão): filmes e episódios por IMDb, catálogo internacional, poucas opções PT-BR |
 
 ### Vídeo direto (sem torrent)
 

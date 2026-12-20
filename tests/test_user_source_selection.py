@@ -204,7 +204,7 @@ class TestConfigureSourcePicker:
 
     def test_renderiza_toggle_para_todas_as_fontes(self):
         html = _build_config_html()
-        assert html.count('class="source-toggle"') == 15
+        assert html.count('class="source-toggle"') == 17
         for source_id in (
             "apache",
             "comando",
@@ -217,6 +217,8 @@ class TestConfigureSourcePicker:
             "torrentgalaxy",
             "1337x",
             "rutracker",
+            "torrentscsv",
+            "torrentsdb",
         ):
             assert f'data-source-id="{source_id}"' in html
 

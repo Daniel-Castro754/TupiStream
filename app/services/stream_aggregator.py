@@ -27,6 +27,8 @@ from app.scrapers.rutracker import RuTrackerScraper
 from app.scrapers.tmdb_watch import TmdbWatchProvider
 from app.scrapers.torrent_1337x import Torrent1337xScraper
 from app.scrapers.torrent_galaxy import TorrentGalaxyScraper
+from app.scrapers.torrentscsv import TorrentsCSVScraper
+from app.scrapers.torrentsdb import TorrentsDBScraper
 from app.scrapers.youtube_video import YouTubeVideoProvider
 from app.scrapers.yts import YTSScraper
 from app.services.cache import CacheWriteError, cache
@@ -126,6 +128,8 @@ SCRAPER_REGISTRY: list[tuple[str, type[BaseScraper]]] = [
     ("ENABLE_TORRENT_GALAXY", TorrentGalaxyScraper),
     ("ENABLE_1337X",          Torrent1337xScraper),
     ("ENABLE_RUTRACKER",      RuTrackerScraper),
+    ("ENABLE_TORRENTSCSV",    TorrentsCSVScraper),
+    ("ENABLE_TORRENTSDB",     TorrentsDBScraper),
 ]
 
 # Fontes que entregam vídeo direto (sem torrent). Têm registry próprio porque
@@ -149,6 +153,8 @@ SOURCE_ID_BY_FLAG: dict[str, str] = {
     "ENABLE_TORRENT_GALAXY": "torrentgalaxy",
     "ENABLE_1337X": "1337x",
     "ENABLE_RUTRACKER": "rutracker",
+    "ENABLE_TORRENTSCSV": "torrentscsv",
+    "ENABLE_TORRENTSDB": "torrentsdb",
     "ENABLE_ARCHIVE_VIDEO": "archivevideo",
     "ENABLE_COMMONS_VIDEO": "commonsvideo",
     "ENABLE_YOUTUBE": "youtube",
