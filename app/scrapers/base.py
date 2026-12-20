@@ -14,6 +14,10 @@ from app.models.torrent import TorrentResult
 
 logger = logging.getLogger(__name__)
 
+# Compartilha o conjunto de CAs verificado pelo HTTPX. Cada origem mantém seu
+# próprio cliente, seus cookies e seu pool de conexões.
+SCRAPER_TLS = httpx.create_ssl_context()
+
 # ContextVar para request_id — seguro sob concorrência async.
 # Cada asyncio.Task herda uma cópia do contexto do pai. O request_id também
 # permite que a instância compartilhada do scraper mantenha o erro separado
@@ -80,6 +84,7 @@ class BaseScraper(ABC):
         self._last_errors_by_req_id: dict[str, str | None] = {}
         self.client = httpx.AsyncClient(
             headers=DEFAULT_HEADERS,
+            verify=SCRAPER_TLS,
             # Redirect automático faz a requisição ao destino ANTES de termos
             # chance de validá-lo. Cada Location é seguido manualmente.
             follow_redirects=False,

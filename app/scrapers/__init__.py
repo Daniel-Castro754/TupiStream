@@ -1,5 +1,6 @@
 from app.scrapers.apache_torrent import ApacheTorrentScraper
 from app.scrapers.archive_org import ArchiveOrgScraper
+from app.scrapers.betor import BeTorScraper
 from app.scrapers.brazuca_addon import BrazucaAddonScraper
 from app.scrapers.comando_filmes import ComandoFilmesScraper
 from app.scrapers.hdr_torrent import HDRTorrentScraper
@@ -19,6 +20,7 @@ __all__ = [
     "HDRTorrentScraper",
     "IndexBrScraper",
     "MicoLeaoScraper",
+    "BeTorScraper",
     "BrazucaAddonScraper",
     "YTSScraper",
     "TorrentGalaxyScraper",

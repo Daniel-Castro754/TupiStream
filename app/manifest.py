@@ -3,7 +3,7 @@ def get_manifest() -> dict:
     return {
         # Mantido por compatibilidade com instalacoes existentes.
         "id": "community.br-streams",
-        "version": "1.4.0",
+        "version": "1.5.0",
         "name": "Tupi Stream 🇧🇷",
         "description": "Addon PT-BR para Stremio e Nuvio com suporte a P2P e Real-Debrid opcional.",
         "resources": ["stream"],

@@ -40,7 +40,7 @@ TokenPath = Annotated[str, Path(min_length=1, max_length=256)]
 StreamIdPath = Annotated[str, Path(min_length=9, max_length=64)]
 PlayIdPath = Annotated[str, Path(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9-]+$")]
 SourceIdsPath = Annotated[
-    str, Path(min_length=1, max_length=160, pattern=r"^[a-z0-9,-]+$")
+    str, Path(min_length=1, max_length=240, pattern=r"^[a-z0-9,-]+$")
 ]
 _MOVIE_ID_RE = re.compile(r"^tt[0-9]{7,10}$")
 _SERIES_ID_RE = re.compile(r"^tt[0-9]{7,10}:[0-9]{1,4}:[0-9]{1,4}$")
@@ -293,6 +293,9 @@ _LEGACY_BR_PRESETS = frozenset({
 })
 
 
+_BR_PRESET_SETS = {frozenset(p.split(",")) | {"micoleao", "indexbr"} for p in _LEGACY_BR_PRESETS}
+
+
 @router.get("/audio/{preferred_audio}/sources/{source_ids}/stream/{type}/{id}.json")
 @router.get("/sources/{source_ids}/stream/{type}/{id}.json")
 async def get_streams_selected(
@@ -311,6 +314,19 @@ async def get_streams_selected(
         source_ids += ",indexbr"
         if "micoleao" not in source_ids.split(","):
             source_ids += ",micoleao"
+    # A página de 1.3.1 gera /audio/pt-br mesmo para a seleção padrão.
+    if (
+        settings.UPGRADE_LEGACY_BR_PRESETS
+        and preferred_audio == DEFAULT_AUDIO
+        and frozenset(source_ids.split(",")) in _BR_PRESET_SETS
+    ):
+        for flag, source in (
+            ("ENABLE_TORRENTSCSV", "torrentscsv"),
+            ("ENABLE_TORRENTSDB", "torrentsdb"),
+            ("ENABLE_BETOR", "betor"),
+        ):
+            if getattr(settings, flag):
+                source_ids += "," + source
     return await _get_selected_streams(
         source_ids=source_ids,
         preferred_audio=preferred_audio,

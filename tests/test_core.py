@@ -139,7 +139,7 @@ class TestFormatarStream:
         assert result.name == "Tupi Stream • Dublado PT-BR • 4K • RD"
         assert result.title == (
             "DV • HDR • WEB-DL • HEVC • Atmos\n"
-            "👥 120 • 15.2 GB • HDR Torrent\n"
+            "👥 120 estim. • 15.2 GB • HDR Torrent\n"
             "Filme.Exemplo.2024.2160p.WEB-DL.DV.HDR.HEVC.Atmos.Dublado"
         )
 
@@ -160,7 +160,7 @@ class TestFormatarStream:
         assert result.name == "Tupi Stream • Dual PT-BR/EN • 1080p"
         assert result.title == (
             "WEB-DL • H.264\n"
-            "👥 84 • 2.1 GB • Apache Torrent\n"
+            "👥 84 estim. • 2.1 GB • Apache Torrent\n"
             "Filme.Exemplo.2024.1080p.WEB-DL.DUAL.AUDIO.PT-BR.ENG.x264"
         )
 
@@ -181,7 +181,7 @@ class TestFormatarStream:
         assert result.name == "Tupi Stream • EN • 720p • RD"
         assert result.title == (
             "WEBRip • H.264\n"
-            "👥 12 • 1.4 GB • Comando Filmes\n"
+            "👥 12 estim. • 1.4 GB • Comando Filmes\n"
             "Serie.Exemplo.S01E02.720p.WEBRip.ENG.x264"
         )
 

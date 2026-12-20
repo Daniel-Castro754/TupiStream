@@ -96,7 +96,7 @@ async def test_yts_tags_not_mistaken_for_dubbing():
         assert build_stream_name(result, False) == "Tupi Stream • 4K"
         title = build_stream_title(result, False)
         assert "Filme EN • BluRay • HEVC • 5.1 • 10 bits" in title
-        assert "👥 100 • 6.93 GB • YTS" in title
+        assert "👥 100 estim. • 6.93 GB • YTS" in title
         assert "HDR" not in title
     finally:
         await scraper.close()
@@ -117,7 +117,7 @@ async def test_merged_stream_metadata():
         assert build_stream_name(torrent, False) == "Tupi Stream • Dublado PT-BR • 1080p"
         details = build_stream_title(torrent, False)
         assert "HDR10+ • HEVC • DD+ • 5.1" in details
-        assert "👥 42 • 2.1 GB • Brazuca Torrents" in details
+        assert "👥 42 estim. • 2.1 GB • Brazuca Torrents" in details
     finally:
         await scraper.close()
 

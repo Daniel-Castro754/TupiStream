@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -15,7 +16,8 @@ from app.models.torrent import StreamResult, TorrentResult
 from app.scrapers.apache_torrent import ApacheTorrentScraper
 from app.scrapers.archive_org import ArchiveOrgScraper
 from app.scrapers.archive_video import ArchiveVideoProvider
-from app.scrapers.base import BaseScraper, set_req_id
+from app.scrapers.base import SCRAPER_TLS, BaseScraper, set_req_id
+from app.scrapers.betor import BeTorScraper
 from app.scrapers.brazuca_addon import BrazucaAddonScraper
 from app.scrapers.comando_filmes import ComandoFilmesScraper
 from app.scrapers.commons_video import CommonsVideoProvider
@@ -23,6 +25,7 @@ from app.scrapers.direct_base import DirectProvider, parse_year
 from app.scrapers.hdr_torrent import HDRTorrentScraper
 from app.scrapers.index_br import IndexBrScraper
 from app.scrapers.micoleao import MicoLeaoScraper
+from app.scrapers.relevance import _anos_divergem
 from app.scrapers.rutracker import RuTrackerScraper
 from app.scrapers.tmdb_watch import TmdbWatchProvider
 from app.scrapers.torrent_1337x import Torrent1337xScraper
@@ -50,6 +53,7 @@ from app.services.labeler import (
 )
 from app.services.mega import MegaError, mega_library, parse_folder_link
 from app.services.mega_playback import make_play_token as make_mega_token
+from app.services.public_drive import matches as public_drive_matches
 from app.services.user_addons import AddonError, user_addons
 
 logger = logging.getLogger(__name__)
@@ -128,8 +132,9 @@ SCRAPER_REGISTRY: list[tuple[str, type[BaseScraper]]] = [
     ("ENABLE_TORRENT_GALAXY", TorrentGalaxyScraper),
     ("ENABLE_1337X",          Torrent1337xScraper),
     ("ENABLE_RUTRACKER",      RuTrackerScraper),
-    ("ENABLE_TORRENTSCSV",    TorrentsCSVScraper),
-    ("ENABLE_TORRENTSDB",     TorrentsDBScraper),
+    ("ENABLE_TORRENTSCSV",   TorrentsCSVScraper),
+    ("ENABLE_TORRENTSDB",    TorrentsDBScraper),
+    ("ENABLE_BETOR",          BeTorScraper),
 ]
 
 # Fontes que entregam vídeo direto (sem torrent). Têm registry próprio porque
@@ -155,6 +160,7 @@ SOURCE_ID_BY_FLAG: dict[str, str] = {
     "ENABLE_RUTRACKER": "rutracker",
     "ENABLE_TORRENTSCSV": "torrentscsv",
     "ENABLE_TORRENTSDB": "torrentsdb",
+    "ENABLE_BETOR": "betor",
     "ENABLE_ARCHIVE_VIDEO": "archivevideo",
     "ENABLE_COMMONS_VIDEO": "commonsvideo",
     "ENABLE_YOUTUBE": "youtube",
@@ -315,7 +321,7 @@ def _is_confirmed_dead(torrent: TorrentResult) -> bool:
     scrapers via scraping de página) — isso não é sinal de torrent morto,
     então não pode ser penalizado como se fosse.
     """
-    return torrent.seeders == 0
+    return torrent.seeders == 0 and torrent.seed_age_class() != 2
 
 
 def _is_cross_verified(torrent: TorrentResult) -> bool:
@@ -323,10 +329,32 @@ def _is_cross_verified(torrent: TorrentResult) -> bool:
     return " + " in torrent.source
 
 
+def _availability(torrent: TorrentResult) -> int:
+    if torrent.seeders is None or torrent.seed_age_class() == 2:
+        return 2
+    if torrent.seeders == 0:
+        return 3
+    return 0 if torrent.seeders >= 5 else 1
+
+
 def _sort_streams(
     results: list[tuple[TorrentResult, bool]], preferred_audio: AudioPreference = DEFAULT_AUDIO
 ) -> list[tuple[TorrentResult, bool]]:
-    """Prioriza o áudio antes da resolução, preservando a penalidade de zero seeders."""
+    """Mantém o idioma e dá preferência a pares disponíveis dentro dele."""
+    if settings.RANK_BY_AVAILABILITY:
+        def rank(item):
+            torrent, rd = item
+            audio = preference_rank(torrent.audio_languages, torrent.dubbed, preferred_audio)
+            band = 0 if rd else _availability(torrent)
+            return (
+                not rd, band == 3, max(1, audio), band, audio,
+                _quality_score(quality_label(torrent) or "Desconhecida"),
+                torrent.seed_age_class() if not rd else 0,
+                not _is_cross_verified(torrent),
+                -(torrent.seeders or 0) if not rd and band < 2 else 0,
+            )
+        return sorted(results, key=rank)
+
     return sorted(results, key=lambda item: (
         not item[1],
         _is_confirmed_dead(item[0]),
@@ -343,7 +371,7 @@ MIN_BUDGET_TITLE_FETCH = 2.0   # fetch de título Cinemeta/TMDB
 MAX_BUDGET_TITLE_FETCH = 4.0   # teto do fetch de título (não consome mais que isso)
 MIN_BUDGET_SCRAPERS = 1.0      # rodada de scrapers
 PLAY_SESSION_TTL_SECONDS = 1800  # 30 min — cobre delay, reload e navegacao entre conteudos
-STREAM_CACHE_VERSION = "v5"  # novas fontes brasileiras e variantes por post
+STREAM_CACHE_VERSION = "v7"  # disponibilidade, arquivo e proveniência
 
 
 class SearchBusyError(RuntimeError):
@@ -491,7 +519,7 @@ class StreamAggregator:
         try:
             async with (
                 asyncio.timeout_at(prazo),
-                httpx.AsyncClient(timeout=timeout) as client,
+                httpx.AsyncClient(timeout=timeout, verify=SCRAPER_TLS) as client,
             ):
                 # Cinemeta — título principal (pode vir em PT-BR)
                 # dict.fromkeys remove duplicata preservando a ordem: com
@@ -504,7 +532,16 @@ class StreamAggregator:
                     )
                     if r.status_code == 200:
                         data = r.json()
-                        nome = data.get("meta", {}).get("name", "")
+                        meta = data.get("meta", {})
+                        nome = meta.get("name", "")
+                        if content_type == "movie" and (
+                            settings.ENABLE_TORRENTSCSV or settings.ENABLE_TORRENTSDB or settings.ENABLE_BETOR
+                        ):
+                            year = parse_year(meta.get("year") or meta.get("releaseInfo"))
+                            if year:
+                                await self._gravar_best_effort(
+                                    f"meta_year:v1:{imdb_id}", {"year": year}, 30 * 86400, req_id
+                                )
                         if nome:
                             titulo_original = nome
                             titulo_ptbr = nome
@@ -658,7 +695,18 @@ class StreamAggregator:
                 )
 
             remaining = self._budget_para_scrapers(t_start)
-            if remaining > MIN_BUDGET_SCRAPERS:
+            expansion = frozenset(
+                SOURCE_ID_BY_CLASS[s.__class__] for s in self.scrapers
+                if isinstance(s, (TorrentsCSVScraper, TorrentsDBScraper))
+                and type in s.SUPPORTED_TYPES
+            )
+            if selected_sources is not None:
+                expansion &= selected_sources
+            first = selected_sources
+            if expansion:
+                first = (TORRENT_SOURCE_IDS if first is None else first) - expansion
+                remaining -= min(2.5, remaining / 2)
+            if remaining > MIN_BUDGET_SCRAPERS and first != frozenset():
                 resultado = await self._run_scrapers(
                     titulo_ptbr,
                     imdb_id,
@@ -668,7 +716,7 @@ class StreamAggregator:
                     remaining,
                     season=season,
                     episode=episode,
-                    selected_sources=selected_sources,
+                    selected_sources=first,
                 )
             else:
                 logger.warning(
@@ -677,6 +725,29 @@ class StreamAggregator:
                 resultado = ScrapeOutcome(ran=False)
 
             remaining = self._budget_para_scrapers(t_start)
+            strong = sum("pt-br" in t.audio_languages and _availability(t) == 0
+                         for t in resultado.torrents)
+            if expansion and strong < 3 and remaining > 0.1:
+                # Um release do Índice BR, já validado por IMDb, pode trazer o
+                # título local que falta no Cinemeta mesmo sem chave do TMDB.
+                local_title = titulo_ptbr
+                if local_title == titulo_original:
+                    for t in resultado.torrents:
+                        if "Índice BR" not in t.source.split(" + "):
+                            continue
+                        match = re.match(r"^(.{2,150}?)\s+[\[(]?(?:19|20)\d{2}\b", t.title)
+                        if match:
+                            local_title = match[1]
+                            break
+                extra = await self._run_scrapers(
+                    local_title, imdb_id, type, req_id, "expansion", min(remaining, 2.5),
+                    season=season, episode=episode, selected_sources=expansion,
+                    original_title=titulo_original,
+                )
+                resultado = resultado.combinar(
+                    extra, self._deduplicate(resultado.torrents + extra.torrents)
+                )
+                remaining = self._budget_para_scrapers(t_start)
             # Muitos resultados estrangeiros não devem encerrar a busca brasileira.
             n_br = sum("pt-br" in t.audio_languages for t in resultado.torrents)
             if (
@@ -698,7 +769,7 @@ class StreamAggregator:
                     season=season,
                     episode=episode,
                     skip_query_independent=True,
-                    selected_sources=selected_sources,
+                    selected_sources=first,
                 )
                 resultado = resultado.combinar(
                     extras,
@@ -834,6 +905,10 @@ class StreamAggregator:
             source_key = ",".join(ordered_source_ids(torrent_selected)) or "none"
             cache_key = f"{cache_key}:sources={source_key}"
 
+        if (torrent_selected is None or "betor" in torrent_selected) and settings.ENABLE_BETOR:
+            for scraper in self.scrapers:
+                if isinstance(scraper, BeTorScraper):
+                    cache_key += ":betor=" + scraper.catalog_status.get("generation", "pending")
         if torrent_selected is not None and not torrent_selected:
             torrent_results: list[TorrentResult] | None = []
         else:
@@ -971,6 +1046,11 @@ class StreamAggregator:
             streams = streams + direct_streams
             direct_count = len(direct_streams)
 
+        # O visualizador externo nunca substitui uma opção de reprodução direta.
+        if settings.ENABLE_PUBLIC_DRIVE:
+            external = public_drive_matches(imdb_id, type, season, episode)
+            streams[1:1] = external
+
         # Os arquivos do próprio usuário vão no topo: são o que ele quer ver.
         drive_count = 0
         if drive_task is not None:
@@ -1011,7 +1091,7 @@ class StreamAggregator:
         if budget < 1.0:
             return None
         try:
-            async with httpx.AsyncClient(timeout=min(budget, MAX_BUDGET_TITLE_FETCH)) as client:
+            async with httpx.AsyncClient(timeout=min(budget, MAX_BUDGET_TITLE_FETCH), verify=SCRAPER_TLS) as client:
                 r = await client.get(f"https://v3-cinemeta.strem.io/meta/{type}/{imdb_id}.json")
             if r.status_code != 200:
                 return None
@@ -1366,6 +1446,7 @@ class StreamAggregator:
         req_id: str, label: str, budget: float,
         season: int | None = None, episode: int | None = None,
         skip_query_independent: bool = False,
+        original_title: str | None = None,
         selected_sources: frozenset[str] | None = None,
     ) -> ScrapeOutcome:
         """
@@ -1439,10 +1520,24 @@ class StreamAggregator:
             scraper.last_error = None
             t0 = time.monotonic()
             try:
-                result = await asyncio.wait_for(
-                    scraper.search(query, imdb_id, type, season=season, episode=episode),
-                    timeout=effective_timeout,
-                )
+                async with asyncio.timeout(effective_timeout):
+                    if isinstance(scraper, TorrentsCSVScraper) and type == "movie":
+                        year = await self._fetch_year(imdb_id, type, effective_timeout)
+                        if not year:
+                            result = []
+                            scraper.last_error = "Ano indisponível para Torrents-CSV"
+                        else:
+                            result = await scraper.search(query, imdb_id, type, year=year)
+                            if not result and not scraper.last_error and original_title and original_title != query:
+                                result = await scraper.search(original_title, imdb_id, type, year=year)
+                    else:
+                        result = await scraper.search(query, imdb_id, type, season=season, episode=episode)
+                    if type == "movie" and isinstance(scraper, (TorrentsDBScraper, BeTorScraper)):
+                        # A origem pode associar ao IMDb certo um remake de outro ano.
+                        # Budget zero permite apenas ler o ano já resolvido pelo Cinemeta.
+                        year = await self._fetch_year(imdb_id, type, 0)
+                        if year:
+                            result = [t for t in result if not _anos_divergem(str(year), t.title)]
                 elapsed = (time.monotonic() - t0) * 1000
                 return scraper, result, elapsed, scraper.last_error
             except TimeoutError:
@@ -1645,19 +1740,30 @@ class StreamAggregator:
         confirmado áudio dublado, ou trazido um release name mais
         descritivo. Isso jogava fora sinal que já tínhamos em mãos.
         """
-        by_hash: dict[str, TorrentResult] = {}
+        # Um hash pode conter vários arquivos. Só completar um índice
+        # ausente quando existir exatamente uma opção para aquele hash.
+        indices: dict[str, set[int]] = {}
+        for candidate in results:
+            if candidate.file_idx is not None:
+                indices.setdefault(candidate.info_hash, set()).add(candidate.file_idx)
+        by_hash: dict[tuple[str, int | None], TorrentResult] = {}
         for torrent in results:
             info_hash = torrent.info_hash.lower().strip()
             if not info_hash:
                 continue
 
-            existing = by_hash.get(info_hash)
+            options = indices.get(info_hash, set())
+            idx = torrent.file_idx
+            if idx is None and len(options) == 1:
+                idx = next(iter(options))
+            key = (info_hash, idx)
+            existing = by_hash.get(key)
             if existing is None:
                 # Guarda com o hash JA normalizado. Antes a normalizacao valia
                 # so para a CHAVE do dicionario, e o objeto seguia com o hash
                 # original — espacos e maiusculas vazavam para o campo infoHash
                 # entregue ao Stremio e para os logs.
-                by_hash[info_hash] = (
+                by_hash[key] = (
                     torrent
                     if torrent.info_hash == info_hash
                     else torrent.model_copy(update={"info_hash": info_hash})
@@ -1673,6 +1779,9 @@ class StreamAggregator:
             updates["audio_languages"] = list(dict.fromkeys(
                 existing.audio_languages + torrent.audio_languages
             ))
+            languages = updates["audio_languages"]
+            if "pt" in languages and ("pt-br" in languages or "pt-pt" in languages):
+                languages.remove("pt")
             updates["dual_audio"] = existing.dual_audio or torrent.dual_audio
             updates["movie_language"] = existing.movie_language or torrent.movie_language
             updates["media_tags"] = list(dict.fromkeys(
@@ -1689,16 +1798,15 @@ class StreamAggregator:
                 updates["sources"] = merged_sources[:MAX_P2P_SOURCES]
             if existing.size is None and torrent.size is not None:
                 updates["size"] = torrent.size
-            # `(a or 0) > (b or 0)` perdia o zero CONFIRMADO: com
-            # existing=None e novo=0, `0 > 0` e falso e o resultado fica None.
-            # _is_confirmed_dead entao deixava de penalizar um torrent que a
-            # fonte afirmou ter 0 seeders — ele subia no ranking como se a
-            # contagem fosse desconhecida.
-            seeders_conhecidos = [
-                s for s in (existing.seeders, torrent.seeders) if s is not None
-            ]
-            if seeders_conhecidos:
-                updates["seeders"] = max(seeders_conhecidos)
+            # A mesma rede não ganha pares por aparecer em outro índice.
+            measured = [t for t in (existing, torrent) if t.seeders is not None]
+            if measured:
+                best = min(measured, key=lambda t: (
+                    t.seed_age_class(), -(t.seed_measured_at or 0), -t.seeders,
+                ))
+                for field_name in ("seeders", "seed_source", "seed_measured_at",
+                                   "seed_collected_at", "seed_record_updated"):
+                    updates[field_name] = getattr(best, field_name)
 
             # "Desconhecida" perde para qualquer qualidade identificada por
             # outra fonte.
@@ -1715,7 +1823,7 @@ class StreamAggregator:
             if len(torrent.title.strip()) > len(existing.title.strip()) * 1.2:
                 updates["title"] = torrent.title
 
-            by_hash[info_hash] = existing.model_copy(update=updates)
+            by_hash[key] = existing.model_copy(update=updates)
 
         return list(by_hash.values())
 
@@ -1786,6 +1894,8 @@ class StreamAggregator:
                     "active_origin": active_origin,
                     "configured_mirrors": len(configured_origins),
                 }
+            if isinstance(instance, BeTorScraper):
+                data["catalog"] = dict(instance.catalog_status)
             items.append(data)
         return items
 
