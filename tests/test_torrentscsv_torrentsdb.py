@@ -216,3 +216,44 @@ class TestRegistro:
         html = _build_config_html()
         assert 'data-source-id="torrentscsv"' in html
         assert 'data-source-id="torrentsdb"' in html
+
+
+class TestAmostrasReais:
+    """Trechos de respostas reais (dezembro/2026) para travar o formato."""
+
+    @pytest.mark.asyncio
+    async def test_torrentsdb_hash_maiusculo_e_dub_russo_nao_vira_ptbr(self):
+        body = {"streams": [{
+            "name": "TorrentsDB\n2160p",
+            "title": "Interstellar [2014 UHD BDRip 2160p HDR10] [IMAX] Dub (Rus Ukr) + MVO + "
+                     "Original (Eng) + Sub (Rus Eng)\n👤 256 💾 41.40 GB ⚙️ knaben",
+            "infoHash": "4E601D51B73C9A860BF2A8754B7D4579366E1CCD",
+            "fileIdx": 0,
+            "behaviorHints": {"bingeGroup": "torrentsdb|2160p|bdrip|x265",
+                              "filename": "Interstellar.2014.2160p.UHD.BDRip.HDR.x265.mkv"},
+        }]}
+        scraper = TorrentsDBScraper()
+        scraper._get_bytes_limited = AsyncMock(return_value=json.dumps(body).encode())
+        try:
+            [r] = await scraper.search("Interstellar", "tt0816692", "movie")
+        finally:
+            await scraper.close()
+        assert r.info_hash == "4e601d51b73c9a860bf2a8754b7d4579366e1ccd"
+        assert r.quality == "4K" and r.seeders == 256 and r.size == "41.40 GB" and r.file_idx == 0
+        assert "pt-br" not in r.audio_languages and not r.dubbed
+
+    @pytest.mark.asyncio
+    async def test_torrentscsv_resposta_real_com_titulo_em_portugues(self, monkeypatch):
+        items = [
+            {"infohash": "89599bf4dc369a3a8eca26411c5ccf922d78b486",
+             "name": "Interestelar (2014) BRrip IMAX Blu-Ray 1080p 5.1 Ch Dublado - AndreTPF",
+             "size_bytes": 2889816064, "created_unix": 1426426450, "seeders": 18,
+             "leechers": 2, "completed": 10, "scraped_date": int(time.time()), "id": 1},
+            {"infohash": "fa9773b96054338d1f1c10f2a4d2d9bd5a578b92",
+             "name": "Interstellar (2014)", "size_bytes": 8976481649, "created_unix": 1622025010,
+             "seeders": 373, "leechers": 70, "completed": 4515,
+             "scraped_date": int(time.time()), "id": 2},
+        ]
+        _, res = await _csv_search(items, "Interestelar", "tt0816692", "movie", year=2014, monkeypatch=monkeypatch)
+        assert [r.audio_languages for r in res if r.dubbed] == [["pt-br"]]
+        assert res[0].seeders == 18 and res[0].quality == "1080p"
