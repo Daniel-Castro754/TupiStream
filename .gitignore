@@ -3,7 +3,7 @@
 *.pyo
 *.pyd
 .env
-data/
+/data/
 reports/
 venv/
 .venv/

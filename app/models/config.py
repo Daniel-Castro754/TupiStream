@@ -105,6 +105,14 @@ class Settings(BaseSettings):
     # (séries por IMDb) e The Pirate Bay pelo JSON público do apibay.
     ENABLE_EZTV: bool = False
     ENABLE_TPB: bool = False
+    # Torznab/Newznab genérico: até 5 URLs de API (com a chave) separadas por
+    # ";". Ex.: Prowlarr/Jackett ou qualquer indexador com Torznab.
+    ENABLE_TORZNAB: bool = False
+    TORZNAB_URLS: str = ""
+    TORZNAB_TIMEOUT_SECONDS: float = Field(default=6.0, ge=1.0, le=15.0)
+    # Registro curado de addons Stremio públicos (app/data/public_addons.json).
+    # Desligado por padrão: só entram as entradas aprovadas no catálogo.
+    ENABLE_PUBLIC_ADDONS: bool = False
     # Migração opcional dos presets P2P brasileiros de 1.3.0 e 1.3.1.
     UPGRADE_LEGACY_BR_PRESETS: bool = False
     ENABLE_INDEX_BR: bool = True

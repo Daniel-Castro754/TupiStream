@@ -57,17 +57,15 @@ class ApacheTorrentScraper(WordPressScraper):
 
         urls_busca = [f"{u}/?s={quote(query)}" for u in self._fallback_urls]
         response = await self._get_with_fallback(urls_busca)
-        if not response:
-            return resultados
-
-        soup = BeautifulSoup(response.text, "html.parser")
-
-        links_posts = self._extrair_links_posts(soup, str(response.url))
+        links_posts: list[str] = []
+        if response:
+            soup = BeautifulSoup(response.text, "html.parser")
+            links_posts = self._extrair_links_posts(soup, str(response.url))
         if not links_posts:
-            logger.debug(
-                f"[{self.name}] Nenhum post em {response.url} — snippet: "
-                f"{str(soup.body)[:500] if soup.body else 'body vazio'}"
-            )
+            # Fallback: feed RSS de busca do próprio WordPress.
+            links_posts = await self._links_do_feed(query)
+        if not links_posts:
+            logger.debug(f"[{self.name}] Nenhum post na busca HTML nem no feed RSS")
             return resultados
 
         return await self._buscar_posts(links_posts, query, season, episode)
