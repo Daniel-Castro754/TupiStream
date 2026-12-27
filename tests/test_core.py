@@ -214,8 +214,8 @@ class TestFetchTitleBudget:
         """Budget >= MIN_BUDGET_TITLE_FETCH → tenta buscar via Cinemeta + OMDB"""
         with patch("httpx.AsyncClient") as mock_client_cls:
             mock_client = AsyncMock()
-            mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_client)
-            mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=None)
+            mock_client.is_closed = False
+            mock_client_cls.return_value = mock_client
 
             mock_cinemeta = MagicMock()
             mock_cinemeta.status_code = 200

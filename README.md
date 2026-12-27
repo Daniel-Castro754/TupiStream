@@ -286,6 +286,10 @@ Os links gerados pelo servidor (`/config/{id}/manifest.json`, `/play/{id}`, `/dr
 
 Em deploy atrás de proxy TLS (Railway, Render, nginx), defina `BASE_URL` com a URL pública (`https://...`). Se preferir que o servidor derive os links dos cabeçalhos encaminhados, ajuste `FORWARDED_ALLOW_IPS` para o IP/rede do proxy (o padrão `127.0.0.1` só confia em um proxy local; `*` confia em qualquer origem e só é aceitável quando a rede não permite outro caminho). O `Dockerfile` já repassa `FORWARDED_ALLOW_IPS` ao uvicorn com `--proxy-headers`.
 
+### Cache de metadados
+
+Título original, título PT-BR e ano resolvidos por Cinemeta, TMDB e OMDb ficam 30 dias no cache (`meta_title:v1:{tipo}:{imdb_id}:{tmdb|sem-tmdb}`); a presença de `TMDB_API_KEY` faz parte da chave, e busca sem título resolvido (falha/timeout) não é cacheada. O agregador reutiliza um único cliente HTTP com keep-alive para essas APIs (fechado no shutdown) em vez de abrir um cliente por chamada, e o ano obtido junto com o título é reaproveitado por Torrents-CSV, BeTor e fontes diretas sem nova consulta ao Cinemeta.
+
 ### Filtro de Host, CORS e limite de criação
 
 O servidor agora aplica três proteções pensadas para instalações locais e públicas:
