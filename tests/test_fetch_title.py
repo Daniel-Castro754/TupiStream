@@ -12,13 +12,11 @@ def _aggregator() -> StreamAggregator:
 
 
 def _client_mock(respostas: list) -> MagicMock:
-    """Monta um patch de httpx.AsyncClient cujo .get() devolve `respostas` em sequência."""
-    mock_client_cls = MagicMock()
+    """Fábrica falsa de httpx.AsyncClient cujo .get() devolve `respostas` em sequência."""
     mock_client = AsyncMock()
-    mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_client)
-    mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=None)
+    mock_client.is_closed = False
     mock_client.get = AsyncMock(side_effect=respostas)
-    return mock_client_cls
+    return MagicMock(return_value=mock_client)
 
 
 def _resp(status_code: int, json_data: dict) -> MagicMock:
@@ -66,10 +64,9 @@ class TestFetchTitleTMDB:
         cinemeta = _resp(200, {"meta": {"name": "Interstellar"}})
         omdb = _resp(200, {"Title": "Interstellar"})
 
-        mock_client_cls = MagicMock()
         mock_client = AsyncMock()
-        mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=None)
+        mock_client.is_closed = False
+        mock_client_cls = MagicMock(return_value=mock_client)
 
         chamadas = {"n": 0}
 
@@ -127,10 +124,9 @@ class TestFetchTitleOMDBFallback:
                 raise ConnectionError("OMDB fora do ar")
             return cinemeta_vazio
 
-        mock_client_cls = MagicMock()
         mock_client = AsyncMock()
-        mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=None)
+        mock_client.is_closed = False
+        mock_client_cls = MagicMock(return_value=mock_client)
         mock_client.get = AsyncMock(side_effect=get_sequencial)
 
         with patch("httpx.AsyncClient", mock_client_cls):

@@ -16,7 +16,7 @@ from app.models.torrent import StreamResult, TorrentResult
 from app.scrapers.apache_torrent import ApacheTorrentScraper
 from app.scrapers.archive_org import ArchiveOrgScraper
 from app.scrapers.archive_video import ArchiveVideoProvider
-from app.scrapers.base import SCRAPER_TLS, BaseScraper, set_req_id
+from app.scrapers.base import BaseScraper, set_req_id
 from app.scrapers.betor import BeTorScraper
 from app.scrapers.brazuca_addon import BrazucaAddonScraper
 from app.scrapers.comando_filmes import ComandoFilmesScraper
@@ -53,6 +53,7 @@ from app.services.labeler import (
 )
 from app.services.mega import MegaError, mega_library, parse_folder_link
 from app.services.mega_playback import make_play_token as make_mega_token
+from app.services.metadata import MetadataClient
 from app.services.panel import IDS, Preferences, accepts_link, display, rank_torrents
 from app.services.public_drive import matches as public_drive_matches
 from app.services.user_addons import AddonError, user_addons
@@ -373,6 +374,8 @@ MAX_BUDGET_TITLE_FETCH = 4.0   # teto do fetch de título (não consome mais que
 MIN_BUDGET_SCRAPERS = 1.0      # rodada de scrapers
 PLAY_SESSION_TTL_SECONDS = 1800  # 30 min — cobre delay, reload e navegacao entre conteudos
 STREAM_CACHE_VERSION = "v7"  # disponibilidade, arquivo e proveniência
+TITLE_CACHE_VERSION = "v1"
+TITLE_CACHE_TTL_SECONDS = 30 * 86400  # título e ano de uma obra praticamente não mudam
 
 
 class SearchBusyError(RuntimeError):
@@ -388,6 +391,8 @@ class StreamAggregator:
         self._inflight: dict[str, asyncio.Task[list[TorrentResult]]] = {}
         self._inflight_guard = asyncio.Lock()
         self._search_slots = asyncio.Semaphore(max(1, settings.MAX_CONCURRENT_SEARCHES))
+        # Cliente HTTP único para Cinemeta/TMDB/OMDb (fechado no close()).
+        self._metadata = MetadataClient()
         self.source_health: dict[str, dict] = {
             scraper.name: {
                 "status": "not_checked",
@@ -483,22 +488,72 @@ class StreamAggregator:
         """
         return max(0.0, self._budget_remaining(t_start) - settings.BUDGET_RESERVE_SECONDS)
 
+    @staticmethod
+    def _title_cache_key(imdb_id: str, type: str) -> str:
+        """A presença de TMDB_API_KEY muda o pt-BR, então entra na chave."""
+        tmdb = "tmdb" if settings.TMDB_API_KEY else "sem-tmdb"
+        return f"meta_title:{TITLE_CACHE_VERSION}:{type}:{imdb_id}:{tmdb}"
+
+    @staticmethod
+    async def _ler_cache(chave: str) -> list | dict | None:
+        try:
+            return await cache.get(chave)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _titulos_do_cache(entrada: object, imdb_id: str) -> tuple[str, str] | None:
+        """(original, ptbr) válidos de uma entrada de cache, ou None."""
+        if not isinstance(entrada, dict):
+            return None
+        original, ptbr = entrada.get("original"), entrada.get("ptbr")
+        if not isinstance(original, str) or not isinstance(ptbr, str):
+            return None
+        if not original or not ptbr or (original == imdb_id and ptbr == imdb_id):
+            return None
+        return original, ptbr
+
+    async def _reidratar_panel_meta(
+        self, type: str, imdb_id: str, payload: dict, req_id: str
+    ) -> None:
+        """panel-meta expira em 1 dia e o título fica 30: regrava se tiver faltado."""
+        chave = f"panel-meta:{type}:{imdb_id}"
+        if await self._ler_cache(chave) is None:
+            await self._gravar_best_effort(chave, payload, 86400, req_id)
+
     async def _fetch_title(
         self, imdb_id: str, type: str, req_id: str, budget: float
     ) -> tuple[str, str]:
         """
         Busca título original e PT-BR usando fontes gratuitas.
         Prioridade:
-          1. Se TMDB_API_KEY configurada → TMDB (título PT-BR confiável)
-          2. Cinemeta (meta.name — pode vir em PT-BR para conteúdo brasileiro)
-          3. OMDB (fallback — título original na maioria dos casos)
-        Budget-aware: usa min(budget, MAX_BUDGET_TITLE_FETCH) como timeout.
-        Se budget < MIN_BUDGET_TITLE_FETCH, retorna fallback imediatamente.
+          1. Cache local (30 dias) — evita repetir Cinemeta/TMDB/OMDb a cada busca
+          2. Se TMDB_API_KEY configurada → TMDB (título PT-BR confiável)
+          3. Cinemeta (meta.name — pode vir em PT-BR para conteúdo brasileiro)
+          4. OMDB (fallback — título original na maioria dos casos)
+        Budget-aware: usa min(budget, MAX_BUDGET_TITLE_FETCH) como timeout
+        agregado (timeout_at). Se budget < MIN_BUDGET_TITLE_FETCH, retorna
+        fallback imediatamente, salvo quando o cache já tem título resolvido.
         """
-        import httpx
-
         titulo_original = imdb_id
         titulo_ptbr = imdb_id
+        ano: int | None = None
+        panel_payload: dict | None = None
+        cache_key = self._title_cache_key(imdb_id, type)
+
+        entrada = await self._ler_cache(cache_key)
+        cacheado = self._titulos_do_cache(entrada, imdb_id)
+        if cacheado is not None:
+            titulo_original, titulo_ptbr = cacheado
+            if settings.ENABLE_LOCAL_PANEL and isinstance(entrada, dict):
+                painel = entrada.get("panel")
+                if isinstance(painel, dict):
+                    await self._reidratar_panel_meta(type, imdb_id, painel, req_id)
+            logger.debug(
+                f"[{req_id}] [_fetch_title] cache: original={titulo_original!r} "
+                f"ptbr={titulo_ptbr!r}"
+            )
+            return titulo_original, titulo_ptbr
 
         if budget < MIN_BUDGET_TITLE_FETCH:
             logger.warning(
@@ -508,19 +563,16 @@ class StreamAggregator:
 
         timeout = min(budget, MAX_BUDGET_TITLE_FETCH)
 
-        # `httpx.AsyncClient(timeout=X)` aplica X POR OPERACAO, nao ao bloco.
-        # Como as chamadas aqui sao sequenciais — 2x Cinemeta + TMDB + OMDb —
-        # o pior caso era 4 x 4,0s = 16s numa etapa documentada como tendo
-        # teto de 4s, dentro de um REQUEST_BUDGET_SECONDS de 12s. Medido:
-        # 4 chamadas travadas levavam 1,63s com teto de 0,4s cada, e 0,40s
-        # sob timeout_at. O timeout do cliente continua valendo como teto por
-        # operacao; o timeout_at e o teto agregado.
+        # O cliente agora é compartilhado (self._metadata) e fica aberto entre
+        # chamadas. O teto do bloco continua sendo o timeout_at abaixo, que
+        # corta a etapa inteira; o timeout por operação do cliente é só uma
+        # proteção adicional.
         prazo = asyncio.get_running_loop().time() + timeout
 
         try:
             async with (
                 asyncio.timeout_at(prazo),
-                httpx.AsyncClient(timeout=timeout, verify=SCRAPER_TLS) as client,
+                self._metadata.session() as client,
             ):
                 # Cinemeta — título principal (pode vir em PT-BR)
                 # dict.fromkeys remove duplicata preservando a ordem: com
@@ -535,14 +587,28 @@ class StreamAggregator:
                         data = r.json()
                         meta = data.get("meta", {})
                         nome = meta.get("name", "")
-                        if settings.ENABLE_LOCAL_PANEL and isinstance(nome, str) and nome:
+                        ano_meta = parse_year(meta.get("year") or meta.get("releaseInfo"))
+                        if ano is None and ano_meta is not None:
+                            ano = ano_meta
+                        if isinstance(nome, str) and nome:
                             runtime = re.fullmatch(r"(\d{1,4}) min", str(meta.get("runtime", "")))
-                            await self._gravar_best_effort(
-                                f"panel-meta:{type}:{imdb_id}",
-                                {"title": nome[:200], "year": parse_year(meta.get("year")),
-                                 "duration": int(runtime[1])*60 if runtime and type=="movie" else None},
-                                86400, req_id,
-                            )
+                            # Guardado no cache de título mesmo com o painel
+                            # desligado: se ele for ativado depois, o cache
+                            # continua tendo o que o panel-meta precisa.
+                            panel_payload = {
+                                "title": nome[:200],
+                                "year": parse_year(meta.get("year")),
+                                "duration": int(runtime[1]) * 60
+                                if runtime and type == "movie"
+                                else None,
+                            }
+                            if settings.ENABLE_LOCAL_PANEL:
+                                await self._gravar_best_effort(
+                                    f"panel-meta:{type}:{imdb_id}",
+                                    panel_payload,
+                                    86400,
+                                    req_id,
+                                )
                         if content_type == "movie" and (
                             settings.ENABLE_TORRENTSCSV or settings.ENABLE_TORRENTSDB or settings.ENABLE_BETOR
                         ):
@@ -620,6 +686,21 @@ class StreamAggregator:
         # Garante que nunca retorna imdb_id como título se temos algo melhor
         if titulo_ptbr == imdb_id and titulo_original != imdb_id:
             titulo_ptbr = titulo_original
+
+        # Só cacheia título resolvido: falha/timeout total continua tentando
+        # de novo na próxima busca, como antes.
+        if titulo_original != imdb_id or titulo_ptbr != imdb_id:
+            await self._gravar_best_effort(
+                cache_key,
+                {
+                    "original": titulo_original[:300],
+                    "ptbr": titulo_ptbr[:300],
+                    "year": ano,
+                    "panel": panel_payload,
+                },
+                TITLE_CACHE_TTL_SECONDS,
+                req_id,
+            )
 
         logger.info(
             f"[{req_id}] Títulos: original='{titulo_original}' ptbr='{titulo_ptbr}'"
@@ -1135,20 +1216,26 @@ class StreamAggregator:
 
     async def _fetch_year(self, imdb_id: str, type: str, budget: float) -> int | None:
         """Ano de lançamento pelo Cinemeta, com cache longo (o ano não muda)."""
-        import httpx
-
         key = f"meta_year:v1:{imdb_id}"
-        try:
-            cached = await cache.get(key)
-        except Exception:
-            cached = None
+        cached = await self._ler_cache(key)
         year_cached = cached.get("year") if isinstance(cached, dict) else None
         if isinstance(year_cached, int) and not isinstance(year_cached, bool):
             return year_cached
+
+        # O título resolvido há pouco já trouxe o ano do mesmo JSON do Cinemeta.
+        titulo = await self._ler_cache(self._title_cache_key(imdb_id, type))
+        ano_titulo = titulo.get("year") if isinstance(titulo, dict) else None
+        if isinstance(ano_titulo, int) and not isinstance(ano_titulo, bool):
+            await self._gravar_best_effort(key, {"year": ano_titulo}, 30 * 86400, "-")
+            return ano_titulo
+
         if budget < 1.0:
             return None
         try:
-            async with httpx.AsyncClient(timeout=min(budget, MAX_BUDGET_TITLE_FETCH), verify=SCRAPER_TLS) as client:
+            async with (
+                asyncio.timeout(min(budget, MAX_BUDGET_TITLE_FETCH)),
+                self._metadata.session() as client,
+            ):
                 r = await client.get(f"https://v3-cinemeta.strem.io/meta/{type}/{imdb_id}.json")
             if r.status_code != 200:
                 return None
@@ -2021,5 +2108,8 @@ class StreamAggregator:
         )
 
     async def close(self) -> None:
-        for scraper in [*self.scrapers, *self.direct_providers]:
-            await scraper.close()
+        try:
+            await self._metadata.aclose()
+        finally:
+            for scraper in [*self.scrapers, *self.direct_providers]:
+                await scraper.close()

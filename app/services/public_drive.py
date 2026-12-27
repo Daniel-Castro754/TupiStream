@@ -11,7 +11,6 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import httpx
 from bs4 import BeautifulSoup
 from pydantic import BaseModel, Field, TypeAdapter
 

@@ -11,19 +11,21 @@ Cobre:
 """
 
 import asyncio
+import contextvars
 import logging
-import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi.testclient import TestClient
 
 from app.models.config import settings
 from app.models.torrent import StreamResult, TorrentResult
-from app.scrapers.base import BaseScraper, set_req_id, get_req_id, _current_req_id
-from app.services.real_debrid import RealDebridPlaybackNotReadyError, RealDebridResolveError, RealDebridService
-from app.services.stream_aggregator import ScrapeOutcome, PLAY_SESSION_TTL_SECONDS, StreamAggregator
-
+from app.scrapers.base import BaseScraper, get_req_id, set_req_id
+from app.services.real_debrid import (
+    RealDebridPlaybackNotReadyError,
+    RealDebridResolveError,
+    RealDebridService,
+)
+from app.services.stream_aggregator import PLAY_SESSION_TTL_SECONDS, ScrapeOutcome, StreamAggregator
 
 # ─── Fixtures ───
 
@@ -100,6 +102,10 @@ class TestFormatarStream:
             has_play_url=True,
             stream_url="http://exemplo/play/abc",
         )
+
+        assert result.url == "http://exemplo/play/abc"
+        assert result.infoHash is None
+        assert result.behaviorHints["notWebReady"] is True
 
     def test_rd_resolvido_tem_binge_group(self):
         """
@@ -214,8 +220,8 @@ class TestFetchTitleBudget:
         """Budget >= MIN_BUDGET_TITLE_FETCH → tenta buscar via Cinemeta + OMDB"""
         with patch("httpx.AsyncClient") as mock_client_cls:
             mock_client = AsyncMock()
-            mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_client)
-            mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=None)
+            mock_client.is_closed = False
+            mock_client_cls.return_value = mock_client
 
             mock_cinemeta = MagicMock()
             mock_cinemeta.status_code = 200
@@ -391,8 +397,9 @@ class TestPlaySessions:
     @pytest.mark.asyncio
     async def test_play_session_expirada_retorna_404_com_detalhe_expirada(self):
         """Play session expirada → HTTP 404 com detail indicando expiracao"""
+        from httpx import ASGITransport, AsyncClient
+
         from app.main import app
-        from httpx import AsyncClient, ASGITransport
 
         with patch("app.routes.stream.cache") as mock_cache:
             mock_cache.get_with_status = AsyncMock(return_value=(None, "expired"))
@@ -408,8 +415,9 @@ class TestPlaySessions:
     @pytest.mark.asyncio
     async def test_play_session_inexistente_retorna_404_com_detalhe_inexistente(self):
         """Play session nunca criada → HTTP 404 com detail indicando inexistencia"""
+        from httpx import ASGITransport, AsyncClient
+
         from app.main import app
-        from httpx import AsyncClient, ASGITransport
 
         with patch("app.routes.stream.cache") as mock_cache:
             mock_cache.get_with_status = AsyncMock(return_value=(None, "miss"))
@@ -425,8 +433,9 @@ class TestPlaySessions:
     @pytest.mark.asyncio
     async def test_play_session_corrompida_retorna_500(self):
         """Sessao corrompida deve retornar 500 sem derrubar o servidor."""
+        from httpx import ASGITransport, AsyncClient
+
         from app.main import app
-        from httpx import AsyncClient, ASGITransport
 
         with patch("app.routes.stream.cache") as mock_cache:
             mock_cache.get_with_status = AsyncMock(return_value=({"req_id": "broken"}, "hit"))
@@ -440,8 +449,9 @@ class TestPlaySessions:
     @pytest.mark.asyncio
     async def test_play_session_multi_use_duas_chamadas(self):
         """Multi-use: duas chamadas ao mesmo play_id funcionam enquanto TTL válido"""
+        from httpx import ASGITransport, AsyncClient
+
         from app.main import app
-        from httpx import AsyncClient, ASGITransport
 
         session_data = {
             "rd_token": "fake_token",
@@ -521,8 +531,9 @@ class TestPlayRoute:
     @pytest.mark.asyncio
     async def test_play_resolve_e_redireciona(self, caplog):
         """Play session valida -> redirect 302 para URL HTTP resolvida via RD"""
+        from httpx import ASGITransport, AsyncClient
+
         from app.main import app
-        from httpx import AsyncClient, ASGITransport
 
         session_data = {
             "rd_token": "fake_token",
@@ -559,8 +570,9 @@ class TestPlayRoute:
     @pytest.mark.asyncio
     async def test_play_head_resolve_e_salva_no_cache(self, caplog):
         """HEAD /play/{id} resolve via RD e retorna 302 com URL, salvando no cache."""
+        from httpx import ASGITransport, AsyncClient
+
         from app.main import app
-        from httpx import AsyncClient, ASGITransport
 
         session_data = {
             "rd_token": "fake_token",
@@ -601,8 +613,9 @@ class TestPlayRoute:
     @pytest.mark.asyncio
     async def test_play_head_e_get_sucessivos_reutilizam_mesma_sessao(self):
         """HEAD seguido de GET deve reutilizar a URL resolvida sem perder a sessao no meio."""
+        from httpx import ASGITransport, AsyncClient
+
         from app.main import app
-        from httpx import AsyncClient, ASGITransport
 
         session_data = {
             "rd_token": "fake_token",
@@ -648,8 +661,9 @@ class TestPlayRoute:
     @pytest.mark.asyncio
     async def test_play_reutiliza_url_se_disponivel(self, caplog):
         """Se resolved_url já está na sessão, não chama o RD de novo (ex: após um HEAD)."""
+        from httpx import ASGITransport, AsyncClient
+
         from app.main import app
-        from httpx import AsyncClient, ASGITransport
 
         session_data = {
             "rd_token": "fake_token",
@@ -684,8 +698,9 @@ class TestPlayRoute:
     @pytest.mark.asyncio
     async def test_play_rd_nao_pronto_retorna_503(self, caplog):
         """Quando o RD ainda nao gera link imediato, /play retorna 503 temporario."""
+        from httpx import ASGITransport, AsyncClient
+
         from app.main import app
-        from httpx import AsyncClient, ASGITransport
 
         session_data = {
             "rd_token": "fake_token",
@@ -723,8 +738,9 @@ class TestPlayRoute:
     @pytest.mark.asyncio
     async def test_play_rd_falha_operacional_retorna_502(self, caplog):
         """Falha operacional do RD continua retornando 502."""
+        from httpx import ASGITransport, AsyncClient
+
         from app.main import app
-        from httpx import AsyncClient, ASGITransport
 
         session_data = {
             "rd_token": "fake_token",
@@ -888,8 +904,9 @@ class TestPlayUrlOrigin:
     @pytest.mark.asyncio
     async def test_stream_route_127_gera_play_url_127(self):
         """Request via 127.0.0.1:8000 → play URL com 127.0.0.1:8000"""
+        from httpx import ASGITransport, AsyncClient
+
         from app.main import app
-        from httpx import AsyncClient, ASGITransport
 
         with patch("app.routes.stream.aggregator") as mock_agg:
             # Simula get_streams capturando o request_base_url recebido
@@ -922,8 +939,9 @@ class TestPlayUrlOrigin:
     @pytest.mark.asyncio
     async def test_stream_route_rd_token_127_gera_play_url_127(self):
         """Request com RD token via 127.0.0.1 → play URL com 127.0.0.1"""
+        from httpx import ASGITransport, AsyncClient
+
         from app.main import app
-        from httpx import AsyncClient, ASGITransport
 
         captured_kwargs = {}
 
@@ -951,11 +969,14 @@ class TestPlayUrlOrigin:
             assert captured_kwargs["rd_token"] == "fake_rd_token"
 
     @pytest.mark.asyncio
-    async def test_stream_route_custom_host_preservado(self):
+    async def test_stream_route_custom_host_preservado(self, monkeypatch):
         """Request via host customizado → play URL preserva esse host"""
-        from app.main import app
-        from httpx import AsyncClient, ASGITransport
+        from httpx import ASGITransport, AsyncClient
 
+        from app.main import app
+
+        # Host público precisa estar declarado (BASE_URL ou ALLOWED_HOSTS).
+        monkeypatch.setattr("app.models.config.settings.ALLOWED_HOSTS", "my-addon.railway.app")
         captured_kwargs = {}
 
         async def fake_get_streams(**kwargs):
@@ -1016,7 +1037,6 @@ class TestConcurrencyReqId:
     @pytest.mark.asyncio
     async def test_scraper_log_prefix_usa_contextvars(self):
         """BaseScraper._log_prefix() usa contextvars, não estado mutável"""
-        from app.scrapers.base import BaseScraper
 
         # Cria scraper concreto mínimo para testar
         class FakeScraper(BaseScraper):
@@ -1059,13 +1079,12 @@ class TestConcurrencyReqId:
         result_a = await task_set()
         assert result_a == "SHOULD_NOT_LEAK"
 
-        # Nova task deve ter o default ""
+        # create_task copia o contexto do pai: a task filha herda o valor atual.
         result_b = await asyncio.create_task(task_check())
-        # O default é "" (definido no ContextVar)
-        # Nota: create_task herda contexto do pai, então precisamos
-        # resetar explicitamente no teste para verificar isolamento real.
-        # Neste caso, como a coroutine NÃO chama set_req_id, 
-        # ela herda o contexto do pai (que ainda tem SHOULD_NOT_LEAK).
-        # Isso é o comportamento CORRETO de contextvars:
-        # tasks filhas herdam, mas tasks paralelas NÃO se interferem.
-        # O teste relevante é o test_contextvars_isolados_entre_tasks acima.
+        assert result_b == "SHOULD_NOT_LEAK"
+
+        # Em um contexto vazio, o default "" continua valendo.
+        result_c = await asyncio.create_task(task_check(), context=contextvars.Context())
+        assert result_c == ""
+        # O teste de isolamento entre tasks paralelas é o
+        # test_contextvars_isolados_entre_tasks acima.

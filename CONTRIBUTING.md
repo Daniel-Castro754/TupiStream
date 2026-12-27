@@ -20,10 +20,12 @@ python -m venv venv
 Ative o ambiente virtual e instale as dependências:
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 cp .env.example .env
 python -m app.main
 ```
+
+`requirements.txt` e `requirements-dev.txt` são lockfiles com hashes gerados a partir de `requirements.in` e `requirements-dev.in`. Não edite os arquivos gerados à mão: altere o `.in` e rode `make lock` (requer `uv`). Antes de abrir um PR, rode `make lint`, `make test-cov` e, se mexeu em dependências, `make audit`.
 
 ## Novas fontes
 

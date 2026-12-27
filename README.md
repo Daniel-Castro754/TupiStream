@@ -29,7 +29,7 @@ No computador que executa o servidor, defina `ENABLE_LOCAL_PANEL=true` no `.env`
 
 1. Selecione um perfil, escolha as resoluções permitidas e indique a preferida. Para exibir apenas dublagens identificadas em português brasileiro, escolha o filtro estrito. Uma indicação genérica de áudio dual ou de dublagem pode ser insuficiente.
 2. Ordene as prioridades de áudio, qualidade, seeders, tamanho e fonte. As fontes de reserva entram quando há poucos resultados válidos e ainda há tempo de busca. O perfil respeita as fontes habilitadas no servidor e no link de instalação.
-3. Selecione PC, TV ou ambos, clique em **Salvar perfil** e atualize a lista de opções no aplicativo. Os perfis ficam em `playback-profiles.json` ao lado do arquivo definido em `CACHE_DB_PATH`.
+3. Selecione PC, TV ou ambos, clique em **Salvar perfil** e atualize a lista de opções no aplicativo. Os perfis ficam em `playback-profiles.json` ao lado do arquivo definido em `CACHE_DB_PATH`. Se esse arquivo estiver corrompido ou ilegível, o servidor o move para `playback-profiles.json.corrupt` e volta ao estado vazio, sem derrubar as buscas; a leitura fica em cache por data de modificação e tamanho.
 
 Para usar o Nuvio na LG, configure um servidor acessível na rede doméstica e use `http://IP-DO-PC:8001/manifest.json` no addon da TV. Na TV, `127.0.0.1` aponta para a própria TV. O parâmetro `PANEL_TV_PORT` seleciona o perfil para as requisições que chegam nessa porta. A configuração do painel por si só não cria uma interface de rede. Todos os clientes nessa porta compartilham o perfil da TV.
 
@@ -280,6 +280,24 @@ apenas a página `/configure`.
 
 Caso seu token tenha sido exposto, gere um novo token diretamente no Real-Debrid.
 
+### URL pública e proxy reverso
+
+Os links gerados pelo servidor (`/config/{id}/manifest.json`, `/play/{id}`, `/drive/play/{token}`, `/mega/play/{token}`) usam `BASE_URL` como endereço canônico quando ela está definida com algo diferente de `http://localhost:8000`. Sem `BASE_URL` configurada, os links continuam derivando do `Host` e do esquema da requisição, o que mantém o uso local, o IP da TV na rede doméstica e os testes funcionando.
+
+Em deploy atrás de proxy TLS (Railway, Render, nginx), defina `BASE_URL` com a URL pública (`https://...`). Se preferir que o servidor derive os links dos cabeçalhos encaminhados, ajuste `FORWARDED_ALLOW_IPS` para o IP/rede do proxy (o padrão `127.0.0.1` só confia em um proxy local; `*` confia em qualquer origem e só é aceitável quando a rede não permite outro caminho). O `Dockerfile` já repassa `FORWARDED_ALLOW_IPS` ao uvicorn com `--proxy-headers`.
+
+### Cache de metadados
+
+Título original, título PT-BR e ano resolvidos por Cinemeta, TMDB e OMDb ficam 30 dias no cache (`meta_title:v1:{tipo}:{imdb_id}:{tmdb|sem-tmdb}`); a presença de `TMDB_API_KEY` faz parte da chave, e busca sem título resolvido (falha/timeout) não é cacheada. O agregador reutiliza um único cliente HTTP com keep-alive para essas APIs (fechado no shutdown) em vez de abrir um cliente por chamada, e o ano obtido junto com o título é reaproveitado por Torrents-CSV, BeTor e fontes diretas sem nova consulta ao Cinemeta.
+
+### Filtro de Host, CORS e limite de criação
+
+O servidor agora aplica três proteções pensadas para instalações locais e públicas:
+
+- **Host permitido:** só são aceitos `localhost`, IPs literais, o host de `BASE_URL` e os nomes listados em `ALLOWED_HOSTS` (aceita curinga como `*.up.railway.app`). Requisição com outro `Host` recebe `400`. Em deploy público, defina `BASE_URL` com o domínio real; para um domínio extra use `ALLOWED_HOSTS`. `ALLOWED_HOSTS=*` desliga a checagem.
+- **CORS explícito:** só as origens listadas em `CORS_ALLOW_ORIGINS` (padrão `https://web.stremio.com`) recebem cabeçalhos CORS. O antigo `*` não é mais aceito. Se você usa o Stremio Web de outra origem, adicione-a à lista.
+- **Rotas `POST` só da própria página:** `/api/configurations`, `/api/addons/check`, `/api/mega/check` e `/api/drive/*` recusam (`403`) chamadas de navegador com `Origin` ou `Sec-Fetch-Site` de outra origem. Curl, apps nativos e testes sem esses cabeçalhos continuam funcionando.
+- **Limite de configurações:** `POST /api/configurations` aceita até `CONFIG_CREATE_LIMIT` criações por IP a cada `CONFIG_CREATE_WINDOW_SECONDS` (padrão 30 por minuto) e responde `429` com `Retry-After` acima disso. Com `0` o limite fica desligado.
 
 ## 🛠️ Rodando localmente
 
@@ -324,6 +342,12 @@ Depois acesse:
 http://localhost:8000/configure
 ```
 
+### Dependências travadas, lint e auditoria
+
+`requirements.txt` e `requirements-dev.txt` são gerados com versões fixas e hashes (universal: Windows, Linux e Python 3.11+) a partir de `requirements.in` e `requirements-dev.in`. Para atualizar dependências, edite o `.in` correspondente e rode `make lock` (requer `uv`: `pip install uv`); para instalar, `pip install -r requirements.txt` continua valendo.
+
+O CI e o `make lint` rodam `ruff check app tests` completo (regras `E, F, I, UP, B` do `pyproject.toml`), os testes exigem cobertura mínima de 80% (`make test-cov`) e `make audit` (ou `pip-audit -r requirements.txt`) verifica vulnerabilidades conhecidas nas versões travadas.
+
 ## 🐳 Docker
 
 ```bash
@@ -354,11 +378,18 @@ docker run -p 8000:8000 -v $(pwd)/data:/app/data tupistream
 | Variável | Padrão | Descrição |
 |---|---|---|
 | `PORT` | `8000` | Porta HTTP |
-| `BASE_URL` | `http://localhost:8000` | URL pública do addon |
+| `BASE_URL` | `http://localhost:8000` | URL pública canônica dos links gerados; no valor padrão, deriva da requisição |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | IPs/rede do proxy cujos `X-Forwarded-*` são confiáveis (`*` confia em todos) |
 | `LOG_LEVEL` | `info` | Nível de log |
 | `CACHE_TTL` | `3600` | Tempo de cache em segundos |
 | `CACHE_DB_PATH` | `data/cache.db` | Banco SQLite de cache |
 | `TMDB_API_KEY` | vazio | Melhora buscas de títulos PT-BR |
+| `CORS_ALLOW_ORIGINS` | `https://web.stremio.com` | Origens CORS permitidas, separadas por vírgula (sem `*`) |
+| `ALLOWED_HOSTS` | vazio | Hosts extras aceitos além de loopback, IPs, `BASE_URL` e `*.dominio` |
+| `CONFIG_CREATE_LIMIT` | `30` | Máximo de configurações criadas por IP na janela (`0` desliga) |
+| `CONFIG_CREATE_WINDOW_SECONDS` | `60` | Janela do limite de configurações em segundos |
+
+Variáveis desconhecidas no `.env` são ignoradas, para que uma opção experimental ou removida não impeça o servidor de iniciar.
 
 ## 🧠 Arquitetura
 

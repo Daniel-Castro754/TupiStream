@@ -1,10 +1,11 @@
 """Local playback preferences. No provider credentials or URLs belong here."""
 
+import logging
 import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from app.audio import release_audio
 from app.media_tags import release_quality, release_tags
@@ -12,6 +13,14 @@ from app.models.config import settings
 from app.models.torrent import TorrentResult
 from app.services.formatter import Formatter
 from app.services.labeler import quality_label
+
+logger = logging.getLogger(__name__)
+
+# (caminho, mtime_ns, tamanho) -> estado já validado. `load()` é chamado a
+# cada /stream com o painel local ativo; sem o cache, cada busca relia e
+# revalidava o JSON do disco. A chave inclui o caminho para troca de
+# CACHE_DB_PATH em runtime e para os testes.
+_state_cache: tuple[str, int, int, "PanelState"] | None = None
 
 # Stable order for exported profiles. Append new IDs, never re-order them.
 IDS = [
@@ -127,13 +136,70 @@ class PanelState(BaseModel):
         return Path(settings.CACHE_DB_PATH).with_name("playback-profiles.json")
 
     @classmethod
-    def load(cls):
+    def _quarantine(cls, path: Path) -> None:
+        """Afasta o arquivo ilegível para o próximo save começar limpo.
+
+        Sem isso o mesmo arquivo corrompido seria lido e rejeitado em toda
+        requisição. Falha ao renomear não é fatal: o estado vazio ainda é
+        devolvido e o painel volta a funcionar.
+        """
         try:
-            return cls.model_validate_json(cls.path().read_bytes())
+            backup = path.with_name(path.name + ".corrupt")
+            path.replace(backup)
+            logger.warning("[PAINEL] playback-profiles.json inválido; movido para %s", backup.name)
+        except OSError as exc:
+            logger.warning(
+                "[PAINEL] playback-profiles.json inválido e não pôde ser movido: %s",
+                type(exc).__name__,
+            )
+
+    @classmethod
+    def load(cls):
+        """Estado do painel; nunca levanta por arquivo ausente, ilegível ou corrompido."""
+        global _state_cache
+        path = cls.path()
+        key = str(path)
+        try:
+            stat = path.stat()
         except FileNotFoundError:
+            _state_cache = None
+            return cls()
+        except OSError as exc:
+            logger.warning(
+                "[PAINEL] falha ao consultar playback-profiles.json: %s", type(exc).__name__
+            )
             return cls()
 
+        cached = _state_cache
+        if (
+            cached
+            and cached[0] == key
+            and cached[1] == stat.st_mtime_ns
+            and cached[2] == stat.st_size
+        ):
+            return cached[3].model_copy(deep=True)
+
+        try:
+            raw = path.read_bytes()
+        except FileNotFoundError:
+            _state_cache = None
+            return cls()
+        except OSError as exc:
+            logger.warning("[PAINEL] falha ao ler playback-profiles.json: %s", type(exc).__name__)
+            return cls()
+
+        try:
+            state = cls.model_validate_json(raw)
+        except (ValidationError, ValueError):
+            _state_cache = None
+            cls._quarantine(path)
+            return cls()
+
+        _state_cache = (key, stat.st_mtime_ns, stat.st_size, state)
+        return state.model_copy(deep=True)
+
     def save(self):
+        global _state_cache
         target = self.path()
         target.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(dir=target.parent, delete=False) as f:
@@ -143,6 +209,12 @@ class PanelState(BaseModel):
             temp.replace(target)
         finally:
             temp.unlink(missing_ok=True)
+        try:
+            stat = target.stat()
+        except OSError:
+            _state_cache = None
+            return
+        _state_cache = (str(target), stat.st_mtime_ns, stat.st_size, self.model_copy(deep=True))
 
 
 def size_gb(text):

@@ -11,6 +11,7 @@ from fastapi.responses import RedirectResponse
 
 from app.audio import DEFAULT_AUDIO, AudioPreference
 from app.models.config import settings
+from app.public_url import public_base_url
 from app.routes.panel import selected_profile
 from app.scrapers.base import set_req_id
 from app.services.cache import CacheWriteError, cache
@@ -196,8 +197,8 @@ def _play_ref(play_id: str) -> str:
 
 
 def _request_base_url(request: Request) -> str:
-    """Deriva a base URL da request atual (scheme + host), sem trailing slash."""
-    return str(request.base_url).rstrip("/")
+    """Base pública dos links gerados: BASE_URL configurada ou a da requisição."""
+    return public_base_url(request)
 
 
 def _validate_stream_id(content_type: ContentType, raw_id: str) -> None:

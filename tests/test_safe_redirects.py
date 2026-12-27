@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.scrapers.base import BaseScraper, MAX_REDIRECTS
+from app.scrapers.base import MAX_REDIRECTS, BaseScraper
 
 
 class _Scraper(BaseScraper):

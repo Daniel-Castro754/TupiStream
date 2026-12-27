@@ -1,5 +1,7 @@
 from pydantic_settings import BaseSettings
 
+DEFAULT_BASE_URL = "http://localhost:8000"
+
 
 class Settings(BaseSettings):
     """Configurações do addon carregadas do .env"""
@@ -9,8 +11,25 @@ class Settings(BaseSettings):
     PANEL_TV_PORT: int = 8001
     HOST: str = "0.0.0.0"
     PORT: int = 8000
-    BASE_URL: str = "http://localhost:8000"
+    # URL pública canônica usada nos links gerados (manifest e play). Mantida
+    # no valor padrão, os links derivam do Host/esquema da requisição.
+    BASE_URL: str = DEFAULT_BASE_URL
+    # IPs/rede do proxy reverso cujos cabeçalhos X-Forwarded-* são confiáveis
+    # (mesmo formato do uvicorn: "127.0.0.1", "10.0.0.0/8" ou "*").
+    FORWARDED_ALLOW_IPS: str = "127.0.0.1"
     LOG_LEVEL: str = "info"
+
+    # ── Proteção HTTP ──
+    # Origens autorizadas a ler respostas no navegador (CORS), separadas por
+    # vírgula. O Stremio Web precisa da origem dele; "*" é ignorado.
+    CORS_ALLOW_ORIGINS: str = "https://web.stremio.com"
+    # Hosts extras aceitos além de loopback, IPs literais e do host de
+    # BASE_URL. Aceita curinga de subdomínio ("*.meudominio.com"); "*" desliga
+    # a checagem de Host.
+    ALLOWED_HOSTS: str = ""
+    # Teto de configurações privadas criadas por IP a cada janela. 0 desliga.
+    CONFIG_CREATE_LIMIT: int = 30
+    CONFIG_CREATE_WINDOW_SECONDS: int = 60
 
     # ── Cache / Storage ──
     CACHE_TTL: int = 3600
@@ -143,7 +162,9 @@ class Settings(BaseSettings):
     ENABLE_1337X: bool = True
     ENABLE_RUTRACKER: bool = True
 
-    model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
+    # "ignore": variável desconhecida no .env não derruba o boot. O padrão do
+    # pydantic-settings para entradas do arquivo .env é "forbid".
+    model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}
 
 
 # Instância global de configurações
