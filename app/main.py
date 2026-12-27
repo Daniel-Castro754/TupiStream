@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 
 from app.audio import AudioPreference
+from app.http_security import HostValidationMiddleware, cors_origins
 from app.manifest import get_manifest
 from app.models.config import settings
 from app.routes.addon_check import router as addon_check_router
@@ -104,15 +105,19 @@ async def lifespan(app: FastAPI):
 # Cria a aplicação FastAPI
 app = FastAPI(title="Tupi Stream 🇧🇷", lifespan=lifespan)
 
-# CORS liberado para todas as origens (necessário para Stremio web)
+# CORS restrito às origens configuradas (padrão: Stremio Web). Curinga não é
+# aceito: qualquer site poderia chamar as rotas POST do servidor local.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=cors_origins(),
     allow_methods=["GET", "HEAD", "POST"],
     allow_headers=["*"],
     # O player lê o tamanho e seeks do vídeo da biblioteca do Drive.
     expose_headers=["Content-Range", "Accept-Ranges", "Content-Length"],
 )
+# Adicionado depois do CORS para ficar por fora dele: Host inválido é recusado
+# antes de qualquer processamento, inclusive do preflight.
+app.add_middleware(HostValidationMiddleware)
 
 # Inclui as rotas
 app.include_router(configure_router)

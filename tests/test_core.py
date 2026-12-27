@@ -951,11 +951,13 @@ class TestPlayUrlOrigin:
             assert captured_kwargs["rd_token"] == "fake_rd_token"
 
     @pytest.mark.asyncio
-    async def test_stream_route_custom_host_preservado(self):
+    async def test_stream_route_custom_host_preservado(self, monkeypatch):
         """Request via host customizado → play URL preserva esse host"""
         from app.main import app
         from httpx import AsyncClient, ASGITransport
 
+        # Host público precisa estar declarado (BASE_URL ou ALLOWED_HOSTS).
+        monkeypatch.setattr("app.models.config.settings.ALLOWED_HOSTS", "my-addon.railway.app")
         captured_kwargs = {}
 
         async def fake_get_streams(**kwargs):

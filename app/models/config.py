@@ -12,6 +12,18 @@ class Settings(BaseSettings):
     BASE_URL: str = "http://localhost:8000"
     LOG_LEVEL: str = "info"
 
+    # ── Proteção HTTP ──
+    # Origens autorizadas a ler respostas no navegador (CORS), separadas por
+    # vírgula. O Stremio Web precisa da origem dele; "*" é ignorado.
+    CORS_ALLOW_ORIGINS: str = "https://web.stremio.com"
+    # Hosts extras aceitos além de loopback, IPs literais e do host de
+    # BASE_URL. Aceita curinga de subdomínio ("*.meudominio.com"); "*" desliga
+    # a checagem de Host.
+    ALLOWED_HOSTS: str = ""
+    # Teto de configurações privadas criadas por IP a cada janela. 0 desliga.
+    CONFIG_CREATE_LIMIT: int = 30
+    CONFIG_CREATE_WINDOW_SECONDS: int = 60
+
     # ── Cache / Storage ──
     CACHE_TTL: int = 3600
     # TTL curto para "busquei e realmente nao achei nada". Separado do

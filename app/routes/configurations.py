@@ -1,11 +1,13 @@
 """Criação e consumo de configurações privadas sem credencial na URL."""
 
+import math
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Request, Response, status
 from pydantic import BaseModel, Field
 
 from app.audio import DEFAULT_AUDIO, AudioPreference
+from app.http_security import require_same_origin
 from app.models.config import settings
 from app.routes.stream import (
     ContentType,
@@ -24,6 +26,7 @@ from app.services.configuration_store import (
 )
 from app.services.google_drive import google_drive_auth
 from app.services.mega import MegaError, parse_folder_link
+from app.services.rate_limit import SlidingWindowLimiter
 from app.services.stream_aggregator import ALL_SOURCE_IDS, ordered_source_ids
 from app.services.user_addons import AddonError, parse_addon_url
 
@@ -31,6 +34,14 @@ router = APIRouter()
 ConfigurationIdPath = Annotated[
     str, Path(min_length=32, max_length=32, pattern=r"^[A-Za-z0-9_-]+$")
 ]
+
+# Sem autenticação, cada POST cria uma linha com TTL de um ano no SQLite.
+# O teto por IP evita que uma página ou script consiga encher o cache.
+_config_create_limiter = SlidingWindowLimiter()
+
+
+def _client_key(request: Request) -> str:
+    return request.client.host if request.client else "desconhecido"
 
 
 class CreateConfigurationRequest(BaseModel):
@@ -111,6 +122,21 @@ def _validated_addon_urls(raw: list[str]) -> tuple[str, ...]:
 async def create_configuration(
     payload: CreateConfigurationRequest, request: Request, response: Response
 ) -> CreateConfigurationResponse:
+    require_same_origin(request)
+    espera = _config_create_limiter.reserve(
+        _client_key(request),
+        limit=settings.CONFIG_CREATE_LIMIT,
+        window_seconds=settings.CONFIG_CREATE_WINDOW_SECONDS,
+    )
+    if espera is not None:
+        raise HTTPException(
+            status_code=429,
+            detail="Muitas configurações criadas em pouco tempo. Tente novamente em instantes.",
+            headers={
+                "Retry-After": str(max(1, math.ceil(espera))),
+                "Cache-Control": "no-store",
+            },
+        )
     token = payload.rd_token.strip()
     mega_links = _validated_mega_links(payload.mega_links)
     addon_urls = _validated_addon_urls(payload.addon_urls)

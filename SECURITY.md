@@ -27,6 +27,13 @@ Por isso:
 
 A remoção dessa exposição é considerada uma prioridade técnica.
 
+## Proteções HTTP
+
+- **Host:** requisições com `Host` fora de loopback, IP literal, host de `BASE_URL` ou `ALLOWED_HOSTS` recebem `400`. Isso bloqueia DNS rebinding contra a instância local.
+- **CORS:** apenas as origens de `CORS_ALLOW_ORIGINS` recebem cabeçalhos CORS; `*` é ignorado.
+- **Rotas `POST /api/*`:** exigem mesma origem pelo `Origin`/`Sec-Fetch-Site` quando vierem de navegador (`403` caso contrário).
+- **Criação de configurações:** limitada por IP (`CONFIG_CREATE_LIMIT` por `CONFIG_CREATE_WINDOW_SECONDS`, resposta `429` com `Retry-After`).
+
 ## Boas práticas para contribuidores
 
 Nunca envie para o repositório:

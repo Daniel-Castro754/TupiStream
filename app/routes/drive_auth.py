@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import html
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
+from app.http_security import require_same_origin
 from app.services.drive_library import drive_library
 from app.services.google_drive import DriveAuthError, google_drive_auth
 
@@ -73,17 +74,18 @@ async def google_callback(
 
 
 @router.post("/api/drive/status")
-async def drive_status(payload: ConnectionRequest, response: Response) -> dict:
+async def drive_status(payload: ConnectionRequest, response: Response, request: Request) -> dict:
+    require_same_origin(request)
     response.headers.update(_PRIVATE_HEADERS)
     return await google_drive_auth.status(payload.connection_id)
 
 
 @router.post("/api/drive/disconnect")
-async def drive_disconnect(payload: ConnectionRequest, response: Response) -> dict:
+async def drive_disconnect(
+    payload: ConnectionRequest, response: Response, request: Request
+) -> dict:
+    require_same_origin(request)
     response.headers.update(_PRIVATE_HEADERS)
     await google_drive_auth.disconnect(payload.connection_id)
     drive_library.forget(payload.connection_id)  # nomes de arquivo saem da memória
     return {"disconnected": True}
-
-
-

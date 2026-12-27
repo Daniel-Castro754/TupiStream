@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from app.http_security import require_same_origin
 from app.models.config import settings
 from app.services.user_addons import AddonError, addon_client, parse_addon_url
 
@@ -21,7 +22,8 @@ class CheckRequest(BaseModel):
 
 
 @router.post("/api/addons/check")
-async def addon_check(payload: CheckRequest, response: Response) -> dict:
+async def addon_check(payload: CheckRequest, response: Response, request: Request) -> dict:
+    require_same_origin(request)
     response.headers.update(_PRIVATE_HEADERS)
     if not settings.ENABLE_USER_ADDONS:
         raise HTTPException(status_code=404, detail="Addons próprios não estão habilitados.")

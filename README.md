@@ -280,6 +280,14 @@ apenas a página `/configure`.
 
 Caso seu token tenha sido exposto, gere um novo token diretamente no Real-Debrid.
 
+### Filtro de Host, CORS e limite de criação
+
+O servidor agora aplica três proteções pensadas para instalações locais e públicas:
+
+- **Host permitido:** só são aceitos `localhost`, IPs literais, o host de `BASE_URL` e os nomes listados em `ALLOWED_HOSTS` (aceita curinga como `*.up.railway.app`). Requisição com outro `Host` recebe `400`. Em deploy público, defina `BASE_URL` com o domínio real; para um domínio extra use `ALLOWED_HOSTS`. `ALLOWED_HOSTS=*` desliga a checagem.
+- **CORS explícito:** só as origens listadas em `CORS_ALLOW_ORIGINS` (padrão `https://web.stremio.com`) recebem cabeçalhos CORS. O antigo `*` não é mais aceito. Se você usa o Stremio Web de outra origem, adicione-a à lista.
+- **Rotas `POST` só da própria página:** `/api/configurations`, `/api/addons/check`, `/api/mega/check` e `/api/drive/*` recusam (`403`) chamadas de navegador com `Origin` ou `Sec-Fetch-Site` de outra origem. Curl, apps nativos e testes sem esses cabeçalhos continuam funcionando.
+- **Limite de configurações:** `POST /api/configurations` aceita até `CONFIG_CREATE_LIMIT` criações por IP a cada `CONFIG_CREATE_WINDOW_SECONDS` (padrão 30 por minuto) e responde `429` com `Retry-After` acima disso. Com `0` o limite fica desligado.
 
 ## 🛠️ Rodando localmente
 
@@ -359,6 +367,10 @@ docker run -p 8000:8000 -v $(pwd)/data:/app/data tupistream
 | `CACHE_TTL` | `3600` | Tempo de cache em segundos |
 | `CACHE_DB_PATH` | `data/cache.db` | Banco SQLite de cache |
 | `TMDB_API_KEY` | vazio | Melhora buscas de títulos PT-BR |
+| `CORS_ALLOW_ORIGINS` | `https://web.stremio.com` | Origens CORS permitidas, separadas por vírgula (sem `*`) |
+| `ALLOWED_HOSTS` | vazio | Hosts extras aceitos além de loopback, IPs, `BASE_URL` e `*.dominio` |
+| `CONFIG_CREATE_LIMIT` | `30` | Máximo de configurações criadas por IP na janela (`0` desliga) |
+| `CONFIG_CREATE_WINDOW_SECONDS` | `60` | Janela do limite de configurações em segundos |
 
 ## 🧠 Arquitetura
 

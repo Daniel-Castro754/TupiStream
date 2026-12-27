@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from app.http_security import require_same_origin
 from app.models.config import settings
 from app.services.mega import MegaError, mega_library, parse_folder_link
 
@@ -21,7 +22,8 @@ class CheckRequest(BaseModel):
 
 
 @router.post("/api/mega/check")
-async def mega_check(payload: CheckRequest, response: Response) -> dict:
+async def mega_check(payload: CheckRequest, response: Response, request: Request) -> dict:
+    require_same_origin(request)
     response.headers.update(_PRIVATE_HEADERS)
     if not settings.ENABLE_MEGA:
         raise HTTPException(status_code=404, detail="Mega não está habilitado neste servidor.")
