@@ -121,6 +121,17 @@ class Settings(BaseSettings):
     SOURCE_MANIFEST_INTERVAL_SECONDS: int = Field(default=6 * 3600, ge=300, le=7 * 86400)
     # Aprova automaticamente manifesto remoto válido (sem revisão no painel).
     SOURCE_MANIFEST_AUTO_APPROVE: bool = False
+
+    # ── Cache por fonte e trust score ──
+    # Cada scraper guarda o próprio resultado (composto pela seleção de fontes).
+    PER_SOURCE_CACHE_ENABLED: bool = True
+    SOURCE_CACHE_TTL_SECONDS: int = Field(default=3600, ge=0, le=86400)
+    # Depois do TTL "fresco", o resultado vencido é servido na hora e a fonte é
+    # revalidada em segundo plano (stale-while-revalidate). 0 desliga o SWR.
+    SOURCE_CACHE_STALE_SECONDS: int = Field(default=10800, ge=0, le=7 * 86400)
+    # Trust score por fonte: desempate na ordenação, limiar do circuit breaker,
+    # pulo de fonte ruim com budget curto e exibição no /health.
+    SOURCE_TRUST_ENABLED: bool = True
     # Migração opcional dos presets P2P brasileiros de 1.3.0 e 1.3.1.
     UPGRADE_LEGACY_BR_PRESETS: bool = False
     ENABLE_INDEX_BR: bool = True

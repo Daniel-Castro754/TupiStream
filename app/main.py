@@ -31,6 +31,7 @@ from app.routes.stream import router as stream_router
 from app.scrapers.betor import BeTorScraper
 from app.services import source_manifest
 from app.services.cache import cache
+from app.services.source_trust import source_trust
 
 # Configura logging
 logging.basicConfig(
@@ -64,6 +65,7 @@ async def _limpeza_periodica_do_cache() -> None:
 async def lifespan(app: FastAPI):
     # Startup
     await cache.init()
+    await source_trust.restore()
     await aggregator.restore_health_from_cache()
     catalogs = [asyncio.create_task(s.maintain()) for s in aggregator.scrapers
                 if isinstance(s, BeTorScraper)]
@@ -97,6 +99,7 @@ async def lifespan(app: FastAPI):
         for rotulo, fechar in (
             ("aggregator.close", aggregator.close),
             ("cache.delete_expired", cache.delete_expired),
+            ("source_trust.persist", source_trust.persist),
             ("cache.close", cache.close),
         ):
             try:

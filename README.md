@@ -267,6 +267,12 @@ python -m app.tools.source_manifest sign --manifest sources.json --key-file mani
 python -m app.tools.source_manifest verify --file signed.json --public-key <chave-publica-base64>
 ```
 
+## Cache por fonte, stale-while-revalidate e trust score
+
+- **Cache por fonte:** cada scraper guarda o próprio resultado em `src:v1:{fonte}:{imdb}:{tipo}[:temporada:episódio]:q={hash}` (o hash cobre título da rodada e título original; fontes declarativas incluem a impressão digital do manifesto). Uma busca com seleção de fontes diferente reaproveita o que já está fresco e só consulta na rede as fontes que faltam. Erro/timeout não é cacheado; vazio confirmado usa o TTL curto de `NEGATIVE_CACHE_TTL_SECONDS`.
+- **Stale-while-revalidate:** depois de `SOURCE_CACHE_TTL_SECONDS` (padrão 1 h), o resultado vencido continua sendo servido na hora durante `SOURCE_CACHE_STALE_SECONDS` (padrão 3 h) e a fonte é revalidada em segundo plano (uma tarefa por chave, com timeout e registro em saúde/trust). `0` no stale desliga o SWR; `PER_SOURCE_CACHE_ENABLED=false` desliga o cache por fonte.
+- **Trust score:** cada execução real de fonte registra sucesso, vazio, erro, latência (EWMA) e rendimento. O score 0–100 combina taxa de sucesso (60%), latência (20%) e rendimento médio por busca bem-sucedida (20%), puxado para 50 quando há menos de 5 amostras. Ele alimenta: (1) o desempate na ordenação de resultados, como último critério depois de seeders; (2) o limiar do circuit breaker — fonte confiável tolera até `base+2` falhas, histórico ruim abre com 2, sempre respeitando a amostra mínima de 5; (3) o roteamento com budget curto: com até 3 s restantes, fonte com 5+ chamadas e score abaixo de 35 é pulada; (4) o `/health`, que mostra `trust` (score, chamadas, sucessos, falhas, latência e rendimento médio) por fonte. O estado fica em memória e é persistido em `source_trust:v1` (30 dias), restaurado no startup e salvo no shutdown. `SOURCE_TRUST_ENABLED=false` desliga o ajuste sem apagar as métricas.
+
 ## Source Watch e polidez com as fontes
 
 Toda segunda-feira (e sob demanda) o workflow [Source Watch](.github/workflows/source-watch.yml) roda `python -m app.tools.source_audit` contra cada fonte habilitada (amostra de filme e de série) e `python -m app.tools.public_addons_check` contra o catálogo de addons públicos. Os relatórios JSON viram artefato, resumo no job summary e, quando alguma fonte aprovada falha (timeout/erro), uma issue aberta ou atualizada com a etiqueta `source-watch`. Entrada ainda não aprovada que falha fica como `pendente de aprovação` e não abre issue. Para rodar localmente:
@@ -455,6 +461,10 @@ docker run -p 8000:8000 -v $(pwd)/data:/app/data tupistream
 | `SOURCE_MANIFEST_PUBLIC_KEY` | vazio | Chave pública Ed25519 base64 que verifica o manifesto remoto |
 | `SOURCE_MANIFEST_INTERVAL_SECONDS` | `21600` | Intervalo da verificação do manifesto remoto (6 h) |
 | `SOURCE_MANIFEST_AUTO_APPROVE` | `false` | Aprova sozinho manifesto remoto válido, sem revisão no painel |
+| `PER_SOURCE_CACHE_ENABLED` | `true` | Cache de resultado por fonte, composto pela seleção |
+| `SOURCE_CACHE_TTL_SECONDS` | `3600` | Tempo em que o resultado por fonte é considerado fresco |
+| `SOURCE_CACHE_STALE_SECONDS` | `10800` | Janela extra em que o resultado vencido é servido e revalidado em segundo plano |
+| `SOURCE_TRUST_ENABLED` | `true` | Trust score por fonte (desempate, circuit breaker, budget curto e `/health`) |
 | `LOG_LEVEL` | `info` | Nível de log |
 | `CACHE_TTL` | `3600` | Tempo de cache em segundos |
 | `CACHE_DB_PATH` | `data/cache.db` | Banco SQLite de cache |
