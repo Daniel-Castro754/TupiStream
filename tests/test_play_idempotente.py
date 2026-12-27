@@ -20,8 +20,8 @@ import pytest
 
 from app.routes.stream import (
     PLAY_SESSION_TTL_SECONDS,
-    _PlayLocks,
     _persistir_progresso,
+    _PlayLocks,
     _ttl_restante_da_sessao,
 )
 from app.services.real_debrid import EstadoPlayback, RealDebridService

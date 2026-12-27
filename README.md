@@ -342,6 +342,12 @@ Depois acesse:
 http://localhost:8000/configure
 ```
 
+### Dependências travadas, lint e auditoria
+
+`requirements.txt` e `requirements-dev.txt` são gerados com versões fixas e hashes (universal: Windows, Linux e Python 3.11+) a partir de `requirements.in` e `requirements-dev.in`. Para atualizar dependências, edite o `.in` correspondente e rode `make lock` (requer `uv`: `pip install uv`); para instalar, `pip install -r requirements.txt` continua valendo.
+
+O CI e o `make lint` rodam `ruff check app tests` completo (regras `E, F, I, UP, B` do `pyproject.toml`), os testes exigem cobertura mínima de 80% (`make test-cov`) e `make audit` (ou `pip-audit -r requirements.txt`) verifica vulnerabilidades conhecidas nas versões travadas.
+
 ## 🐳 Docker
 
 ```bash

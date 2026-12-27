@@ -3,8 +3,8 @@ from urllib.parse import quote
 
 import pytest
 
-from app.scrapers.hdr_torrent import HDRTorrentScraper
 from app.scrapers.comando_filmes import ComandoFilmesScraper
+from app.scrapers.hdr_torrent import HDRTorrentScraper
 
 
 def _wordpress_html(entries: list[tuple[str, str]]) -> str:
