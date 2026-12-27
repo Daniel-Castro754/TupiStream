@@ -496,7 +496,8 @@ function render(focus) {
             true,
           ),
       ) +
-      '<p class="hint">As reservas seguem os mesmos filtros. Uma fonte desligada permanece fora da busca.</p>';
+      '<p class="hint">As reservas seguem os mesmos filtros. Uma fonte desligada permanece fora da busca.</p>' +
+      '<div class="part" id="manifestPanel"><h2>Manifesto de fontes</h2><p class="hint">Carregando…</p></div>';
   }
   if (page === "sort") {
     let active = config.priority.filter(
@@ -598,7 +599,115 @@ function render(focus) {
   }
   $("editor").innerHTML = '<h1 tabindex="-1">' + pages[page] + "</h1>" + body;
   if (focus) $("editor").querySelector(focus)?.focus({ preventScroll: true });
+  if (page === "sources") loadManifest();
   preview();
+}
+function manifestChange(change) {
+  const kind =
+    { added: "nova", removed: "removida", changed: "alterada" }[change.change] ||
+    change.change;
+  let text =
+    "<li><b>" +
+    esc(change.name || change.id) +
+    "</b> (" +
+    esc(change.id) +
+    ") — " +
+    esc(kind);
+  if (change.fields && change.fields.length)
+    text += ": " + esc(change.fields.join(", "));
+  return text + "</li>";
+}
+function renderManifest(data) {
+  const active = data.active || { sources: [] };
+  let html = "<h2>Manifesto de fontes</h2>";
+  html +=
+    "<p class='hint'>Fontes declarativas aprovadas neste servidor. " +
+    (data.configured
+      ? "Atualização remota ativa em " +
+        esc(data.source_host) +
+        (data.auto_approve
+          ? " (aprovação automática)."
+          : " (aprovação manual).")
+      : "Atualização remota não configurada (SOURCE_MANIFEST_URL e SOURCE_MANIFEST_PUBLIC_KEY).") +
+    "</p>";
+  if (data.last_check_at)
+    html +=
+      "<p class='hint'>Última verificação: " +
+      esc(new Date(data.last_check_at * 1000).toLocaleString()) +
+      "</p>";
+  if (data.last_error)
+    html += "<p class='hint'>Último erro: " + esc(data.last_error) + "</p>";
+  if (active.sources.length) {
+    html +=
+      "<div class='hint'>Ativas (versão " +
+      esc(active.version) +
+      (active.from_remote ? ", remota" : ", empacotada") +
+      ")</div><ul>" +
+      active.sources
+        .map(
+          (s) =>
+            "<li><b>" +
+            esc(s.name) +
+            "</b> (" +
+            esc(s.id) +
+            ") — " +
+            esc(s.host) +
+            (s.enabled ? "" : " · desligada") +
+            "</li>",
+        )
+        .join("") +
+      "</ul>";
+  } else {
+    html += "<p class='hint'>Nenhuma fonte declarativa ativa.</p>";
+  }
+  if (data.pending) {
+    html +=
+      "<div class='hint'>Alterações pendentes (v" +
+      esc(data.pending.version) +
+      ")</div>";
+    html += data.pending.diff.length
+      ? "<ul>" + data.pending.diff.map(manifestChange).join("") + "</ul>"
+      : "<p class='hint'>Sem diferenças de conteúdo.</p>";
+    html +=
+      "<div class='linkrow'><button class='primary' data-manifest='approve'>Aprovar</button><button class='outline' data-manifest='discard'>Descartar</button></div>";
+  }
+  html +=
+    "<div class='linkrow'><button class='outline' data-manifest='refresh'" +
+    (data.configured ? "" : " disabled") +
+    ">" +
+    ic("refresh") +
+    "Verificar agora</button></div>";
+  return html;
+}
+async function loadManifest() {
+  const box = $("manifestPanel");
+  if (!box) return;
+  try {
+    box.innerHTML = renderManifest(await api("manifest"));
+  } catch (e) {
+    box.innerHTML =
+      "<h2>Manifesto de fontes</h2><p class='hint'>" + esc(e.message) + "</p>";
+  }
+}
+async function manifestAction(action) {
+  try {
+    if (
+      action === "approve" &&
+      !confirm("Aprovar o manifesto pendente e ativar as fontes?")
+    )
+      return;
+    await api("manifest/" + action, {});
+    notify(
+      action === "approve"
+        ? "Manifesto aprovado"
+        : action === "discard"
+          ? "Manifesto descartado"
+          : "Verificação concluída",
+    );
+  } catch (e) {
+    notify(e.message);
+  }
+  loadManifest();
 }
 function art() {
   let stars = "";
@@ -1082,6 +1191,10 @@ document.addEventListener("click", (e) => {
     page = d.page;
     render("h1");
     window.scrollTo(0, 0);
+    return;
+  }
+  if (d.manifest) {
+    manifestAction(d.manifest);
     return;
   }
   if (d.client) {

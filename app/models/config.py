@@ -113,6 +113,14 @@ class Settings(BaseSettings):
     # Registro curado de addons Stremio públicos (app/data/public_addons.json).
     # Desligado por padrão: só entram as entradas aprovadas no catálogo.
     ENABLE_PUBLIC_ADDONS: bool = False
+    # ── Manifesto declarativo de fontes ──
+    # Manifesto remoto assinado (Ed25519): exige URL https e chave pública
+    # base64. Sem os dois, só o manifesto empacotado (app/data/sources.json) vale.
+    SOURCE_MANIFEST_URL: str = ""
+    SOURCE_MANIFEST_PUBLIC_KEY: str = ""
+    SOURCE_MANIFEST_INTERVAL_SECONDS: int = Field(default=6 * 3600, ge=300, le=7 * 86400)
+    # Aprova automaticamente manifesto remoto válido (sem revisão no painel).
+    SOURCE_MANIFEST_AUTO_APPROVE: bool = False
     # Migração opcional dos presets P2P brasileiros de 1.3.0 e 1.3.1.
     UPGRADE_LEGACY_BR_PRESETS: bool = False
     ENABLE_INDEX_BR: bool = True
