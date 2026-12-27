@@ -30,7 +30,7 @@ MOVIE_SAMPLE = ("The Matrix", "tt0133093", "movie", 1999, None, None)
 SERIES_SAMPLE = ("Breaking Bad", "tt0903747", "series", None, 1, 1)
 
 OK_STATUSES = ("ok", "empty")
-SKIP_STATUSES = ("disabled", "not_configured", "sem_catalogo")
+SKIP_STATUSES = ("disabled", "not_configured", "sem_catalogo", "pending")
 
 
 def origin(value: str) -> str:

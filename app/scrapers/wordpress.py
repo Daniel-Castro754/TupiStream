@@ -3,7 +3,8 @@
 import asyncio
 import logging
 import re
-from urllib.parse import parse_qs, unquote, urlsplit
+import xml.etree.ElementTree as ET
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -25,7 +26,42 @@ class WordPressScraper(BaseScraper):
     MAX_VARIANTS = 12
     MAX_DETAIL_PAGES = 10
     MAX_CONCURRENT_DETAIL_FETCHES = 5
+    FEED_MAX_BYTES = 256 * 1024
     stability = "variável"
+
+    async def _links_do_feed(self, query: str) -> list[str]:
+        """Links de posts pelo feed RSS de busca do WordPress (`?feed=rss2&s=`).
+
+        Fallback de listagem: muitos temas expõem o feed mesmo quando o HTML
+        da busca muda de layout ou vem bloqueado. Os ímãs continuam sendo
+        extraídos da página de cada post. Tenta os mirrors declarados na
+        mesma ordem preferencial da busca HTML.
+        """
+        bases = list(getattr(self, "_fallback_urls", None) or [self.base_url])
+        for base in self._prioritize_fallback_urls(bases):
+            url = f"{base.rstrip('/')}/?feed=rss2&s={quote(query)}"
+            response = await self._get(url)
+            if not response:
+                continue
+            try:
+                texto = str(response.text)[: self.FEED_MAX_BYTES]
+                if "<!DOCTYPE" in texto.upper() or "<!ENTITY" in texto.upper():
+                    continue
+                raiz = ET.fromstring(texto)
+            except (ET.ParseError, ValueError, TypeError):
+                continue
+            links: list[str] = []
+            for item in raiz.iter("item"):
+                candidato = (item.findtext("link") or item.findtext("guid") or "").strip()
+                link = self._resolver_link(candidato, f"{base.rstrip('/')}/")
+                if link and link not in links:
+                    links.append(link)
+                if len(links) >= self.MAX_DETAIL_PAGES:
+                    break
+            if links:
+                logger.info(f"[{self.name}] Feed RSS de busca retornou {len(links)} post(s)")
+                return links
+        return []
 
     async def _buscar_posts(
         self, links: list[str], query: str, season: int | None, episode: int | None

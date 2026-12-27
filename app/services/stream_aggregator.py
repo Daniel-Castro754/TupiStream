@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import logging
 import re
 import time
@@ -34,8 +35,10 @@ from app.scrapers.torrent_1337x import Torrent1337xScraper
 from app.scrapers.torrent_galaxy import TorrentGalaxyScraper
 from app.scrapers.torrentscsv import TorrentsCSVScraper
 from app.scrapers.torrentsdb import TorrentsDBScraper
+from app.scrapers.torznab import TorznabScraper
 from app.scrapers.youtube_video import YouTubeVideoProvider
 from app.scrapers.yts import YTSScraper
+from app.services import source_manifest
 from app.services.cache import CacheWriteError, cache
 from app.services.configuration_store import MAX_ADDON_URLS
 from app.services.drive_library import (
@@ -57,7 +60,10 @@ from app.services.mega import MegaError, mega_library, parse_folder_link
 from app.services.mega_playback import make_play_token as make_mega_token
 from app.services.metadata import MetadataClient
 from app.services.panel import IDS, Preferences, accepts_link, display, rank_torrents
+from app.services.public_addons import MAX_PUBLIC_ADDONS
+from app.services.public_addons import enabled_urls as public_addon_urls
 from app.services.public_drive import matches as public_drive_matches
+from app.services.source_trust import source_trust
 from app.services.user_addons import AddonError, user_addons
 
 logger = logging.getLogger(__name__)
@@ -142,6 +148,8 @@ SCRAPER_REGISTRY: list[tuple[str, type[BaseScraper]]] = [
     # Conectores por API JSON (opt-in): séries pelo IMDb e catálogo geral.
     ("ENABLE_EZTV",           EZTVScraper),
     ("ENABLE_TPB",            ApibayScraper),
+    # Torznab/Newznab genérico com endpoints configurados pelo administrador.
+    ("ENABLE_TORZNAB",        TorznabScraper),
 ]
 
 # Fontes que entregam vídeo direto (sem torrent). Têm registry próprio porque
@@ -170,6 +178,7 @@ SOURCE_ID_BY_FLAG: dict[str, str] = {
     "ENABLE_BETOR": "betor",
     "ENABLE_EZTV": "eztv",
     "ENABLE_TPB": "tpb",
+    "ENABLE_TORZNAB": "torznab",
     "ENABLE_ARCHIVE_VIDEO": "archivevideo",
     "ENABLE_COMMONS_VIDEO": "commonsvideo",
     "ENABLE_YOUTUBE": "youtube",
@@ -361,6 +370,7 @@ def _sort_streams(
                 torrent.seed_age_class() if not rd else 0,
                 not _is_cross_verified(torrent),
                 -(torrent.seeders or 0) if not rd and band < 2 else 0,
+                -source_trust.score_for_source(torrent.source),
             )
         return sorted(results, key=rank)
 
@@ -371,6 +381,7 @@ def _sort_streams(
         _quality_score(quality_label(item[0]) or "Desconhecida"),
         not _is_cross_verified(item[0]),
         -(item[0].seeders or 0),
+        -source_trust.score_for_source(item[0].source),
     ))
 
 
@@ -381,6 +392,7 @@ MAX_BUDGET_TITLE_FETCH = 4.0   # teto do fetch de título (não consome mais que
 MIN_BUDGET_SCRAPERS = 1.0      # rodada de scrapers
 PLAY_SESSION_TTL_SECONDS = 1800  # 30 min — cobre delay, reload e navegacao entre conteudos
 STREAM_CACHE_VERSION = "v7"  # disponibilidade, arquivo e proveniência
+SOURCE_CACHE_VERSION = "v1"  # cache por fonte (composto pela seleção)
 TITLE_CACHE_VERSION = "v1"
 TITLE_CACHE_TTL_SECONDS = 30 * 86400  # título e ano de uma obra praticamente não mudam
 
@@ -393,10 +405,16 @@ class StreamAggregator:
     """Agrega resultados de múltiplos scrapers e integra com Real-Debrid"""
 
     def __init__(self) -> None:
-        self.scrapers: list[BaseScraper] = _build_scraper_list()
+        self._builtin_scrapers: list[BaseScraper] = _build_scraper_list()
+        self._manifest_scrapers: list[BaseScraper] = source_manifest.active_scrapers()
+        self._registrar_manifestos()
+        self.scrapers: list[BaseScraper] = [*self._builtin_scrapers, *self._manifest_scrapers]
         self.direct_providers: list[DirectProvider] = _build_direct_list()
         self._inflight: dict[str, asyncio.Task[list[TorrentResult]]] = {}
         self._inflight_guard = asyncio.Lock()
+        # Revalidações em segundo plano do cache por fonte (stale-while-revalidate)
+        self._refresh_tasks: set[asyncio.Task] = set()
+        self._revalidando: set[str] = set()
         self._search_slots = asyncio.Semaphore(max(1, settings.MAX_CONCURRENT_SEARCHES))
         # Cliente HTTP único para Cinemeta/TMDB/OMDb (fechado no close()).
         self._metadata = MetadataClient()
@@ -412,6 +430,27 @@ class StreamAggregator:
             }
             for scraper in [*self.scrapers, *self.direct_providers]
         }
+
+    def _registrar_manifestos(self) -> None:
+        """Mapeia as classes do manifesto para os ids (filtro por seleção)."""
+        for scraper in self._manifest_scrapers:
+            source_id = getattr(scraper, "source_id", "")
+            if source_id:
+                SOURCE_ID_BY_CLASS[type(scraper)] = source_id
+
+    async def apply_manifest(self) -> None:
+        """Recarrega as fontes declarativas após aprovar um manifesto."""
+        antigos, self._manifest_scrapers = (
+            self._manifest_scrapers,
+            source_manifest.active_scrapers(),
+        )
+        self._registrar_manifestos()
+        self.scrapers = [*self._builtin_scrapers, *self._manifest_scrapers]
+        for scraper in antigos:
+            try:
+                await scraper.close()
+            except Exception:
+                pass
 
     async def restore_health_from_cache(self) -> None:
         """
@@ -802,7 +841,8 @@ class StreamAggregator:
                 expansion &= selected_sources
             first = selected_sources
             if expansion:
-                first = (TORRENT_SOURCE_IDS if first is None else first) - expansion
+                base_ids = TORRENT_SOURCE_IDS | source_manifest.enabled_source_ids()
+                first = (base_ids if first is None else first) - expansion
                 remaining -= min(2.5, remaining / 2)
             if remaining > MIN_BUDGET_SCRAPERS and first != frozenset():
                 resultado = await self._run_scrapers(
@@ -945,15 +985,19 @@ class StreamAggregator:
         # configuração tem uma conexão ou um link. Também roda em paralelo e
         # também é cancelada em caso de erro.
         drive_task: asyncio.Task[list[StreamResult]] | None = None
+        # Addons do usuário só com ENABLE_USER_ADDONS; os públicos curados só
+        # com ENABLE_PUBLIC_ADDONS (enabled_urls já devolve vazio se desligado).
+        addons_ativos = tuple(addon_urls) if settings.ENABLE_USER_ADDONS else ()
+        addons_ativos += public_addon_urls()
         if (
             drive_connection_id
             or (mega_links and settings.ENABLE_MEGA)
-            or (addon_urls and settings.ENABLE_USER_ADDONS)
+            or addons_ativos
         ):
             drive_task = asyncio.create_task(
                 self._personal_streams(
                     drive_connection_id, mega_links, imdb_id, type, season, episode,
-                    req_id, t_start, request_base_url, addon_urls,
+                    req_id, t_start, request_base_url, addons_ativos,
                 )
             )
         try:
@@ -1005,8 +1049,13 @@ class StreamAggregator:
                 selected_sources & TORRENT_SOURCE_IDS if selected_sources is not None else None
             )
             if torrent_selected is not None:
-                source_key = ",".join(ordered_source_ids(torrent_selected)) or "none"
+                ordered = ordered_source_ids(torrent_selected)
+                manifest_in = sorted(i for i in torrent_selected if i not in ALL_SOURCE_IDS)
+                source_key = ",".join([*ordered, *manifest_in]) or "none"
                 cache_key = f"{cache_key}:sources={source_key}"
+            manifest_tag = source_manifest.cache_tag()
+            if manifest_tag:
+                cache_key += f":mf={manifest_tag}"
             if preferences:
                 cache_key += ":panel-raw-v1"
             if (torrent_selected is None or "betor" in torrent_selected) and settings.ENABLE_BETOR:
@@ -1036,7 +1085,12 @@ class StreamAggregator:
 
         meta = {}
         if preferences:
-            available = TORRENT_SOURCE_IDS if selected_sources is None else selected_sources
+            # Manifesto só entra em links sem seleção explícita de fontes.
+            available = (
+                TORRENT_SOURCE_IDS | source_manifest.enabled_source_ids()
+                if selected_sources is None
+                else selected_sources
+            )
             # Fontes novas fora da lista fixa do painel (ex.: eztv, tpb) não
             # têm coluna no perfil; quando habilitadas, entram como primárias.
             habilitadas = {
@@ -1290,13 +1344,20 @@ class StreamAggregator:
             mega_links and settings.ENABLE_MEGA and request_base_url
         )
         addon_task: asyncio.Task[list[StreamResult]] | None = None
-        if addon_urls and settings.ENABLE_USER_ADDONS:
+        if addon_urls:
             stremio_id = imdb_id
             if type == "series" and season is not None and episode is not None:
                 stremio_id = f"{imdb_id}:{season}:{episode}"
             # Começa já: os addons não esperam a resolução do título.
             addon_task = asyncio.create_task(
-                self._addon_streams(addon_urls, type, imdb_id, stremio_id, req_id)
+                self._addon_streams(
+                    addon_urls,
+                    type,
+                    imdb_id,
+                    stremio_id,
+                    req_id,
+                    max_urls=MAX_ADDON_URLS + MAX_PUBLIC_ADDONS,
+                )
             )
         try:
             file_jobs = []
@@ -1351,7 +1412,13 @@ class StreamAggregator:
         }
 
     async def _addon_streams(
-        self, urls: tuple[str, ...], type: str, imdb_id: str, stremio_id: str, req_id: str
+        self,
+        urls: tuple[str, ...],
+        type: str,
+        imdb_id: str,
+        stremio_id: str,
+        req_id: str,
+        max_urls: int = MAX_ADDON_URLS,
     ) -> list[StreamResult]:
         async def one(raw: str) -> list[StreamResult]:
             try:
@@ -1366,7 +1433,7 @@ class StreamAggregator:
                 logger.warning(f"[{req_id}] [ADDON] erro inesperado: {exc.__class__.__name__}")
                 return []
 
-        groups = await asyncio.gather(*(one(url) for url in urls[:MAX_ADDON_URLS]))
+        groups = await asyncio.gather(*(one(url) for url in urls[:max_urls]))
         return [stream for group in groups for stream in group][:MAX_PERSONAL_ADDON_STREAMS]
 
     async def _drive_streams(
@@ -1547,22 +1614,30 @@ class StreamAggregator:
             health.update(last_elapsed_ms=round(elapsed_ms), last_checked_at=time.time())
             key = self._direct_cache_key(provider, imdb_id, type)
             if isinstance(resultado, Exception):
-                self._registrar_falha(health, str(resultado) or resultado.__class__.__name__)
+                source_trust.record(provider.name, "error", elapsed_ms=elapsed_ms, results=0)
+                self._registrar_falha(
+                    health, str(resultado) or resultado.__class__.__name__, nome=provider.name
+                )
                 logger.warning(f"[{req_id}] [DIRECT] [{provider.name}] FALHOU: {resultado}")
                 continue
             # Prazo de limite/cota da origem vira cooldown, como nos scrapers;
             # health.skip_until é persistido e sobrevive a um reinício.
             until = getattr(provider, "rate_limited_until", 0.0)
             if isinstance(until, (int, float)) and until > time.monotonic():
+                source_trust.record(provider.name, "error", elapsed_ms=elapsed_ms, results=0)
                 self._registrar_falha(
-                    health, provider.last_error or "limite de requisições", "unavailable"
+                    health,
+                    provider.last_error or "limite de requisições",
+                    "unavailable",
+                    nome=provider.name,
                 )
                 health["skip_until"] = max(health.get("skip_until") or 0.0, until)
                 logger.warning(f"[{req_id}] [DIRECT] [{provider.name}] em limite/cota — pausada")
                 continue
             erro = provider.last_error
             if not resultado and erro:
-                self._registrar_falha(health, erro, status="unavailable")
+                source_trust.record(provider.name, "error", elapsed_ms=elapsed_ms, results=0)
+                self._registrar_falha(health, erro, status="unavailable", nome=provider.name)
                 logger.warning(f"[{req_id}] [DIRECT] [{provider.name}] INDISPONÍVEL: {erro}")
                 continue
             health.update(
@@ -1571,6 +1646,12 @@ class StreamAggregator:
                 last_error=None,
                 consecutive_failures=0,
                 skip_until=None,
+            )
+            source_trust.record(
+                provider.name,
+                "ok" if resultado else "empty",
+                elapsed_ms=elapsed_ms,
+                results=len(resultado),
             )
             unique = list({r.target: r for r in resultado}.values())
             ttl = (
@@ -1599,6 +1680,236 @@ class StreamAggregator:
             title=build_direct_title(result),
             **fields,
         )
+
+    @staticmethod
+    def _source_cache_ttls() -> tuple[int, int]:
+        if not settings.PER_SOURCE_CACHE_ENABLED:
+            return 0, 0
+        fresh = max(0, int(settings.SOURCE_CACHE_TTL_SECONDS))
+        if fresh <= 0:
+            return 0, 0
+        return fresh, max(0, int(settings.SOURCE_CACHE_STALE_SECONDS))
+
+    @staticmethod
+    def _source_cache_key(
+        scraper: BaseScraper,
+        imdb_id: str,
+        type: str,
+        season: int | None,
+        episode: int | None,
+        query: str,
+        original_title: str | None,
+    ) -> str | None:
+        source_id = (
+            SOURCE_ID_BY_CLASS.get(scraper.__class__)
+            or getattr(scraper, "source_id", "")
+            or scraper.name
+        )
+        if not source_id:
+            return None
+        base = f"src:{SOURCE_CACHE_VERSION}:{source_id}:{imdb_id}:{type}"
+        if season is not None and episode is not None:
+            base = f"{base}:{season}:{episode}"
+        if getattr(scraper, "source_id", ""):
+            # Fonte declarativa: mudar o manifesto invalida o cache dela.
+            tag = source_manifest.cache_tag()
+            if tag:
+                base = f"{base}:mf={tag}"
+        digest = hashlib.sha256(
+            f"{query}\x00{original_title or ''}".encode("utf-8", "surrogatepass")
+        ).hexdigest()[:12]
+        return f"{base}:q={digest}"
+
+    @staticmethod
+    async def _ler_cache_fonte(
+        chave: str, req_id: str
+    ) -> tuple[str, list[TorrentResult]] | None:
+        try:
+            payload = await cache.get(chave)
+        except Exception:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        resultados = payload.get("results")
+        fresh_until = payload.get("fresh_until")
+        stale_until = payload.get("stale_until")
+        if not isinstance(resultados, list):
+            return None
+        if not isinstance(fresh_until, (int, float)) or not isinstance(stale_until, (int, float)):
+            return None
+        agora = time.time()
+        if agora > stale_until:
+            return None
+        estado = "fresh" if agora <= fresh_until else "stale"
+        try:
+            torrents = [TorrentResult(**item) for item in resultados if isinstance(item, dict)]
+        except Exception:
+            return None
+        logger.debug(f"[{req_id}] [CACHE FONTE] {estado}: {chave}")
+        return estado, torrents
+
+    async def _gravar_cache_fonte(
+        self, chave: str | None, torrents: list[TorrentResult], req_id: str
+    ) -> None:
+        if not chave:
+            return
+        fresh, stale = self._source_cache_ttls()
+        if fresh <= 0:
+            return
+        if not torrents:
+            fresh = min(fresh, settings.NEGATIVE_CACHE_TTL_SECONDS)
+        agora = time.time()
+        payload = {
+            "fresh_until": agora + fresh,
+            "stale_until": agora + fresh + stale,
+            "results": [t.model_dump() for t in torrents],
+        }
+        try:
+            await cache.set(chave, payload, ttl=int(fresh + stale))
+        except CacheWriteError as exc:
+            logger.debug(f"[{req_id}] [CACHE FONTE] não gravado {chave}: {exc}")
+
+    async def _executar_scraper(
+        self,
+        scraper: BaseScraper,
+        query: str,
+        imdb_id: str,
+        type: str,
+        budget: float,
+        season: int | None,
+        episode: int | None,
+        original_title: str | None,
+    ) -> tuple[list[TorrentResult] | Exception, float, str | None]:
+        """Executa um scraper com timeout efetivo e as regras específicas de cada fonte."""
+        timeout = min(settings.SCRAPER_TIMEOUT_SECONDS + 2.0, budget)
+        t0 = time.monotonic()
+        try:
+            async with asyncio.timeout(timeout):
+                if isinstance(scraper, TorrentsCSVScraper) and type == "movie":
+                    year = await self._fetch_year(imdb_id, type, timeout)
+                    if not year:
+                        result = []
+                        scraper.last_error = "Ano indisponível para Torrents-CSV"
+                    else:
+                        result = await scraper.search(query, imdb_id, type, year=year)
+                        if (
+                            not result
+                            and not scraper.last_error
+                            and original_title
+                            and original_title != query
+                        ):
+                            result = await scraper.search(
+                                original_title, imdb_id, type, year=year
+                            )
+                elif isinstance(scraper, BeTorScraper):
+                    result = await scraper.search(
+                        query, imdb_id, type, season=season, episode=episode,
+                        original_title=original_title,
+                    )
+                else:
+                    result = await scraper.search(
+                        query, imdb_id, type, season=season, episode=episode
+                    )
+                if type == "movie" and isinstance(scraper, (TorrentsDBScraper, BeTorScraper)):
+                    # A origem pode associar ao IMDb certo um remake de outro ano.
+                    # Budget zero permite apenas ler o ano já resolvido pelo Cinemeta.
+                    year = await self._fetch_year(imdb_id, type, 0)
+                    if year:
+                        result = [t for t in result if not _anos_divergem(str(year), t.title)]
+            elapsed = (time.monotonic() - t0) * 1000
+            return result, elapsed, scraper.last_error
+        except TimeoutError:
+            elapsed = (time.monotonic() - t0) * 1000
+            error = TimeoutError(f"Timeout ({elapsed:.0f}ms, budget={budget:.1f}s)")
+            scraper.last_error = str(error)
+            return error, elapsed, scraper.last_error
+        except Exception as exc:
+            elapsed = (time.monotonic() - t0) * 1000
+            scraper.last_error = str(exc)
+            return exc, elapsed, scraper.last_error
+
+    def _agendar_revalidacao_fonte(
+        self,
+        scraper: BaseScraper,
+        chave: str,
+        query: str,
+        imdb_id: str,
+        type: str,
+        req_id: str,
+        budget: float,
+        season: int | None,
+        episode: int | None,
+        original_title: str | None,
+    ) -> None:
+        if chave in self._revalidando:
+            return
+        self._revalidando.add(chave)
+        tarefa = asyncio.create_task(
+            self._revalidar_fonte(
+                scraper, chave, query, imdb_id, type, req_id, budget,
+                season, episode, original_title,
+            )
+        )
+        self._refresh_tasks.add(tarefa)
+
+        def _fim(task: asyncio.Task) -> None:
+            self._revalidando.discard(chave)
+            self._refresh_tasks.discard(task)
+            if not task.cancelled() and task.exception() is not None:
+                logger.warning(
+                    "[CACHE FONTE] revalidação falhou: %s", type(task.exception()).__name__
+                )
+
+        tarefa.add_done_callback(_fim)
+
+    async def _revalidar_fonte(
+        self,
+        scraper: BaseScraper,
+        chave: str,
+        query: str,
+        imdb_id: str,
+        type: str,
+        req_id: str,
+        budget: float,
+        season: int | None,
+        episode: int | None,
+        original_title: str | None,
+    ) -> None:
+        """Revalida em segundo plano uma fonte cujo cache venceu (stale)."""
+        set_req_id(req_id)
+        scraper.last_error = None
+        resultado, elapsed_ms, erro = await self._executar_scraper(
+            scraper, query, imdb_id, type, max(budget, 1.0), season, episode, original_title
+        )
+        health = self.source_health.setdefault(scraper.name, {})
+        health.update(last_elapsed_ms=round(elapsed_ms), last_checked_at=time.time())
+        if isinstance(resultado, Exception):
+            source_trust.record(scraper.name, "error", elapsed_ms=elapsed_ms, results=0)
+            self._registrar_falha(health, str(resultado), nome=scraper.name)
+        elif not resultado and erro:
+            source_trust.record(scraper.name, "error", elapsed_ms=elapsed_ms, results=0)
+            self._registrar_falha(health, erro, status="unavailable", nome=scraper.name)
+        else:
+            health.update(
+                status="ok" if resultado else "empty",
+                last_count=len(resultado),
+                last_error=None,
+                consecutive_failures=0,
+                skip_until=None,
+            )
+            source_trust.record(
+                scraper.name,
+                "ok" if resultado else "empty",
+                elapsed_ms=elapsed_ms,
+                results=len(resultado),
+            )
+            await self._gravar_cache_fonte(chave, resultado, req_id)
+            logger.info(
+                f"[{req_id}] [CACHE FONTE] revalidado {scraper.name}: "
+                f"{len(resultado)} resultados"
+            )
+        await source_trust.persist()
+        await self._persist_health()
 
     async def _run_scrapers(
         self, query: str, imdb_id: str, type: str,
@@ -1663,6 +1974,13 @@ class StreamAggregator:
                     f"aberto (volta em {skip_until - agora:.0f}s)"
                 )
                 continue
+            if source_trust.should_skip_for_budget(scraper.name, budget):
+                pulados += 1
+                logger.info(
+                    f"[{req_id}] [{label}] [{scraper.name}] pulado — trust baixo "
+                    f"({source_trust.score(scraper.name):.0f}) com budget curto ({budget:.1f}s)"
+                )
+                continue
             scrapers_a_rodar.append(scraper)
 
         if not scrapers_a_rodar:
@@ -1671,55 +1989,54 @@ class StreamAggregator:
             )
             return ScrapeOutcome(ran=False, skipped_sources=pulados, cooling_sources=em_pausa)
 
-        effective_timeout = min(settings.SCRAPER_TIMEOUT_SECONDS + 2.0, budget)
+        # Cache por fonte: resultado fresco ou vencido (stale) é servido na
+        # hora; o vencido agenda revalidação em segundo plano; só as fontes
+        # sem cache entram na rodada de rede.
+        fontes_cache: list[tuple[BaseScraper, list[TorrentResult], str]] = []
+        para_rodar: list[BaseScraper] = []
+        chaves: dict[BaseScraper, str | None] = {}
+        cache_ativo = self._source_cache_ttls()[0] > 0
+        for scraper in scrapers_a_rodar:
+            chave = (
+                self._source_cache_key(
+                    scraper, imdb_id, type, season, episode, query, original_title
+                )
+                if cache_ativo
+                else None
+            )
+            chaves[scraper] = chave
+            lido = await self._ler_cache_fonte(chave, req_id) if chave else None
+            if lido is None:
+                para_rodar.append(scraper)
+                continue
+            estado_cache, torrents = lido
+            fontes_cache.append((scraper, torrents, estado_cache))
+            if estado_cache == "stale":
+                self._agendar_revalidacao_fonte(
+                    scraper, chave, query, imdb_id, type, req_id, budget,
+                    season, episode, original_title,
+                )
 
-        async def _timed_search(
-            scraper: BaseScraper,
-        ) -> tuple[BaseScraper, list[TorrentResult] | Exception, float, str | None]:
+        async def _timed_search(scraper: BaseScraper):
             set_req_id(req_id)
             scraper.last_error = None
-            t0 = time.monotonic()
-            try:
-                async with asyncio.timeout(effective_timeout):
-                    if isinstance(scraper, TorrentsCSVScraper) and type == "movie":
-                        year = await self._fetch_year(imdb_id, type, effective_timeout)
-                        if not year:
-                            result = []
-                            scraper.last_error = "Ano indisponível para Torrents-CSV"
-                        else:
-                            result = await scraper.search(query, imdb_id, type, year=year)
-                            if not result and not scraper.last_error and original_title and original_title != query:
-                                result = await scraper.search(original_title, imdb_id, type, year=year)
-                    elif isinstance(scraper, BeTorScraper):
-                        result = await scraper.search(
-                            query, imdb_id, type, season=season, episode=episode,
-                            original_title=original_title,
-                        )
-                    else:
-                        result = await scraper.search(query, imdb_id, type, season=season, episode=episode)
-                    if type == "movie" and isinstance(scraper, (TorrentsDBScraper, BeTorScraper)):
-                        # A origem pode associar ao IMDb certo um remake de outro ano.
-                        # Budget zero permite apenas ler o ano já resolvido pelo Cinemeta.
-                        year = await self._fetch_year(imdb_id, type, 0)
-                        if year:
-                            result = [t for t in result if not _anos_divergem(str(year), t.title)]
-                elapsed = (time.monotonic() - t0) * 1000
-                return scraper, result, elapsed, scraper.last_error
-            except TimeoutError:
-                elapsed = (time.monotonic() - t0) * 1000
-                error = TimeoutError(f"Timeout ({elapsed:.0f}ms, budget={budget:.1f}s)")
-                scraper.last_error = str(error)
-                return scraper, error, elapsed, scraper.last_error
-            except Exception as exc:
-                elapsed = (time.monotonic() - t0) * 1000
-                scraper.last_error = str(exc)
-                return scraper, exc, elapsed, scraper.last_error
+            resultado, elapsed, erro = await self._executar_scraper(
+                scraper, query, imdb_id, type, budget, season, episode, original_title
+            )
+            return scraper, resultado, elapsed, erro
 
-        resultados = await asyncio.gather(*[_timed_search(scraper) for scraper in scrapers_a_rodar])
+        resultados = await asyncio.gather(*[_timed_search(s) for s in para_rodar])
 
         todos: list[TorrentResult] = []
         fontes_ok = 0
         fontes_com_falha = 0
+        for scraper, torrents, estado_cache in fontes_cache:
+            fontes_ok += 1
+            todos.extend(torrents)
+            logger.info(
+                f"[{req_id}] [{label}] [{scraper.name}] cache {estado_cache}: "
+                f"{len(torrents)} resultados"
+            )
         for scraper, resultado, elapsed_ms, erro in resultados:
             health = self.source_health.setdefault(scraper.name, {})
             health.update(
@@ -1732,7 +2049,10 @@ class StreamAggregator:
             until = getattr(scraper, "rate_limited_until", 0.0)
             if isinstance(until, (int, float)) and until > time.monotonic():
                 fontes_com_falha += 1
-                self._registrar_falha(health, "HTTP 429: limite de requisições", "unavailable")
+                source_trust.record(scraper.name, "error", elapsed_ms=elapsed_ms, results=0)
+                self._registrar_falha(
+                    health, "HTTP 429: limite de requisições", "unavailable", nome=scraper.name
+                )
                 health["skip_until"] = until
                 if isinstance(resultado, list):
                     todos.extend(resultado)
@@ -1740,7 +2060,8 @@ class StreamAggregator:
 
             if isinstance(resultado, Exception):
                 fontes_com_falha += 1
-                self._registrar_falha(health, str(resultado))
+                source_trust.record(scraper.name, "error", elapsed_ms=elapsed_ms, results=0)
+                self._registrar_falha(health, str(resultado), nome=scraper.name)
                 logger.warning(
                     f"[{req_id}] [{label}] [{scraper.name}] FALHOU: "
                     f"{resultado} ({elapsed_ms:.0f}ms) "
@@ -1756,7 +2077,8 @@ class StreamAggregator:
             count = len(resultado)
             if count == 0 and erro:
                 fontes_com_falha += 1
-                self._registrar_falha(health, erro, status="unavailable")
+                source_trust.record(scraper.name, "error", elapsed_ms=elapsed_ms, results=0)
+                self._registrar_falha(health, erro, status="unavailable", nome=scraper.name)
                 logger.warning(
                     f"[{req_id}] [{label}] [{scraper.name}] INDISPONÍVEL: "
                     f"{erro} ({elapsed_ms:.0f}ms) "
@@ -1778,12 +2100,20 @@ class StreamAggregator:
                     consecutive_failures=0,
                     skip_until=None,
                 )
+                source_trust.record(
+                    scraper.name,
+                    "ok" if count else "empty",
+                    elapsed_ms=elapsed_ms,
+                    results=count,
+                )
+                await self._gravar_cache_fonte(chaves.get(scraper), resultado, req_id)
                 logger.info(
                     f"[{req_id}] [{label}] [{scraper.name}] "
                     f"{count} resultados ({elapsed_ms:.0f}ms)"
                 )
             todos.extend(resultado)
 
+        await source_trust.persist()
         await self._persist_health()
         return ScrapeOutcome(
             torrents=todos if raw else self._deduplicate(todos),
@@ -1868,9 +2198,13 @@ class StreamAggregator:
             f"executou={resultado.ran}) — não cacheado para não congelar indisponibilidade"
         )
 
-    def _registrar_falha(self, health: dict, erro: str, status: str = "error") -> None:
+    def _registrar_falha(
+        self, health: dict, erro: str, status: str = "error", *, nome: str | None = None
+    ) -> None:
         """Incrementa o contador de falhas seguidas e abre o circuit breaker
-        (define skip_until) quando o limite é atingido.
+        (define skip_until) quando o limite é atingido. O limiar é ajustado
+        pelo trust score da fonte (confiável tolera mais falhas; histórico
+        ruim abre antes); sem `nome`, vale o limiar base.
 
         `status` distingue os dois modos de falha que _run_scrapers já separa
         nos logs mas nunca conseguia refletir no /health:
@@ -1890,7 +2224,8 @@ class StreamAggregator:
             last_error=erro,
             consecutive_failures=falhas,
         )
-        if falhas >= CIRCUIT_BREAKER_FAILURE_THRESHOLD:
+        limite = source_trust.breaker_threshold(nome, CIRCUIT_BREAKER_FAILURE_THRESHOLD)
+        if falhas >= limite:
             health["skip_until"] = time.monotonic() + CIRCUIT_BREAKER_COOLDOWN_SECONDS
 
     def _deduplicate(self, results: list[TorrentResult]) -> list[TorrentResult]:
@@ -2062,6 +2397,37 @@ class StreamAggregator:
                 }
             if isinstance(instance, BeTorScraper):
                 data["catalog"] = dict(instance.catalog_status)
+            data["trust"] = source_trust.snapshot(name)
+            items.append(data)
+        for scraper in self._manifest_scrapers:
+            source_id = getattr(scraper, "source_id", "")
+            data = dict(self.source_health.get(scraper.name, {"status": "not_checked"}))
+            data.setdefault("last_count", None)
+            data.setdefault("last_error", None)
+            data.setdefault("last_elapsed_ms", None)
+            data.setdefault("last_checked_at", None)
+            data.setdefault("consecutive_failures", 0)
+            origens = {
+                BaseScraper._origin(url)
+                for url in [scraper.base_url, *getattr(scraper, "_fallback_urls", [])]
+                if BaseScraper._origin(url)
+            }
+            data.update(
+                id=source_id,
+                source=scraper.name,
+                flag="manifest",
+                enabled=True,
+                manifest=True,
+                active_origin=BaseScraper._origin(scraper.base_url),
+                configured_mirrors=len(origens),
+            )
+            skip_until = data.pop("skip_until", None)
+            remaining = max(0, round(skip_until - agora)) if skip_until else 0
+            data["cooldown_remaining_seconds"] = remaining
+            if remaining:
+                data["status_before_cooldown"] = data.get("status", "error")
+                data["status"] = "cooldown"
+            data["trust"] = source_trust.snapshot(scraper.name)
             items.append(data)
         return items
 
@@ -2123,6 +2489,12 @@ class StreamAggregator:
         )
 
     async def close(self) -> None:
+        for tarefa in list(self._refresh_tasks):
+            tarefa.cancel()
+        if self._refresh_tasks:
+            await asyncio.gather(*list(self._refresh_tasks), return_exceptions=True)
+        self._refresh_tasks.clear()
+        self._revalidando.clear()
         try:
             await self._metadata.aclose()
         finally:

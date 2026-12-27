@@ -22,6 +22,7 @@ STATUS_LABELS = {
     "disabled": "desabilitada",
     "not_configured": "sem configuração",
     "sem_catalogo": "sem catálogo local",
+    "pending": "pendente de aprovação",
 }
 
 
@@ -30,6 +31,17 @@ def load_report(path: str | Path) -> dict:
     if not isinstance(data, dict) or not isinstance(data.get("results"), list):
         raise ValueError("relatório inválido")
     return data
+
+
+def merge_reports(reports: list[dict]) -> dict:
+    """Junta relatórios de fontes e de addons públicos em um só."""
+    results: list[dict] = []
+    for report in reports:
+        results.extend(row for row in report.get("results", []) if isinstance(row, dict))
+    return {
+        "generated_at": reports[0].get("generated_at", "") if reports else "",
+        "results": results,
+    }
 
 
 def failed_results(report: dict) -> list[dict]:
@@ -80,7 +92,9 @@ def render_markdown(report: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Markdown do relatório do Source Watch.")
-    parser.add_argument("--report", required=True)
+    parser.add_argument(
+        "--report", action="append", required=True, help="Relatório JSON (repetível)."
+    )
     parser.add_argument("--markdown", help="Grava o markdown neste arquivo.")
     parser.add_argument(
         "--summary", help="Acrescenta o markdown a este arquivo (ex.: job summary)."
@@ -89,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
         "--failed-count", action="store_true", help="Imprime só o número de fontes com falha."
     )
     args = parser.parse_args(argv)
-    report = load_report(args.report)
+    report = merge_reports([load_report(path) for path in args.report])
     if args.failed_count:
         print(len(failed_results(report)))
         return 0

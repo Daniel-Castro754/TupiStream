@@ -4,10 +4,11 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.models.config import settings
 from app.routes.configure import _get_scraper_entries
+from app.services import source_manifest
 from app.services.formatter import Formatter
 from app.services.panel import IDS, PanelState
 
@@ -107,3 +108,44 @@ class Sample(BaseModel):
 async def preview(request: Request):
     sample = await read(request, Sample)
     return [sample.formatter.format(fields) for fields in sample.rows]
+
+
+class ManifestAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+@router.get("/panel/manifest")
+async def manifest_state(request: Request, response: Response):
+    check(request)
+    response.headers["Cache-Control"] = "no-store"
+    return source_manifest.status()
+
+
+@router.post("/panel/manifest/refresh")
+async def manifest_refresh(request: Request, response: Response):
+    await read(request, ManifestAction)
+    response.headers["Cache-Control"] = "no-store"
+    await source_manifest.refresh_remote()
+    return source_manifest.status()
+
+
+@router.post("/panel/manifest/approve")
+async def manifest_approve(request: Request, response: Response):
+    from app.routes.stream import aggregator
+
+    await read(request, ManifestAction)
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        source_manifest.approve_pending()
+    except source_manifest.ManifestError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await aggregator.apply_manifest()
+    return {"ok": True, **source_manifest.status()}
+
+
+@router.post("/panel/manifest/discard")
+async def manifest_discard(request: Request, response: Response):
+    await read(request, ManifestAction)
+    response.headers["Cache-Control"] = "no-store"
+    source_manifest.discard_pending()
+    return {"ok": True, **source_manifest.status()}

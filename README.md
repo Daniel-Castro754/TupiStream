@@ -74,6 +74,7 @@ O importador aceita até 64 KB, com até 8.192 caracteres em cada campo. O servi
 | 🗃️ TorrentsDB | Addon Stremio | Piloto (`ENABLE_TORRENTSDB`, desligada por padrão): filmes e episódios por IMDb, catálogo internacional, poucas opções PT-BR |
 | 📺 EZTV | API JSON | Piloto (`ENABLE_EZTV`, desligada por padrão): séries pelo ID IMDb numérico, com mirrors oficiais (`eztv.wf`, `eztv.tf`, `eztv.yt`), filtradas por temporada e episódio |
 | ☠️ The Pirate Bay | API JSON (apibay) | Piloto (`ENABLE_TPB`, desligada por padrão): catálogo internacional; filtra por relevância do título, IMDb quando presente e episódio nas séries |
+| 🔌 Torznab | Torznab / XML | Piloto (`ENABLE_TORZNAB`, desligado por padrão): até 5 endpoints em `TORZNAB_URLS` (Prowlarr, Jackett ou indexador compatível), com a chave embutida na URL e nunca exibida em log |
 
 ### Vídeo direto (sem torrent)
 
@@ -220,13 +221,66 @@ RANK_BY_AVAILABILITY=true
 - Para voltar à ordem anterior, defina `RANK_BY_AVAILABILITY=false`. As três fontes são independentes e vêm desativadas no servidor por padrão.
 - O EZTV e o The Pirate Bay (apibay) também são opt-in e vêm desligados por padrão; funcionam por API JSON, sem raspar HTML. O EZTV só consulta séries (pelo número do IMDb, fase `1` no lugar de `tt`). O apibay usa a categoria de vídeo e aplica os mesmos filtros de relevância das demais fontes. Em instalações com o painel V2 local, essas fontes novas entram como primárias assim que o administrador as habilita.
 
+## Torznab genérico, RSS e addons públicos
+
+- **Torznab/Newznab genérico:** com `ENABLE_TORZNAB=true`, `TORZNAB_URLS` aceita até cinco URLs de API separadas por `;`, já com a chave (ex.: `http://prowlarr.local:9696/1/api?apikey=CHAVE;http://jackett.local:9117/api/v2.0/indexers/all/results/torznab/api?apikey=CHAVE`). O servidor consulta `t=movie`/`t=tvsearch` com `imdbid` numérico, filtra por IMDb/relevância/episódio e usa os mirrors/agregadores que você já roda. A URL é tratada como segredo: só o host aparece em log, `/health` e rótulo do resultado. Como é configuração do administrador, endpoints na rede local são permitidos.
+- **RSS de busca nos sites WordPress:** quando a listagem HTML não traz links (ou falha), Apache Torrent, Comando Filmes e HDR Torrent caem para o feed RSS do próprio site (`?feed=rss2&s={consulta}`), tentando os mirrors declarados; os ímãs continuam sendo extraídos da página de cada post.
+- **Addons Stremio públicos (catálogo curado):** `app/data/public_addons.json` lista addons públicos com recurso `stream`. Só entram na busca as entradas com `approved: true` e apenas com `ENABLE_PUBLIC_ADDONS=true`; as consultas reutilizam o cliente SSRF-safe de `user_addons` (HTTPS, domínio público, IP validado, sem redirect, 1 MB) e aparecem no topo, depois de Drive/Mega. Novas entradas entram como `approved: false` e o Source Watch valida manifesto + uma busca de stream (`python -m app.tools.public_addons_check`) antes da aprovação.
+
+## Manifesto declarativo de fontes (assinado)
+
+`app/data/sources.json` é o manifesto empacotado (passa por revisão no repositório e já vem ativo; por padrão não lista nenhuma fonte). Ele permite adicionar sites WordPress novos **sem deploy**, descrevendo a fonte em dados que alimentam o motor `DeclarativeWordPressScraper` (listagem HTML com fallback RSS, extração de ímãs na página do post):
+
+```json
+{
+  "version": 1,
+  "updated_at": "",
+  "sources": [
+    {
+      "id": "meusite",
+      "name": "Meu Site",
+      "type": "wordpress",
+      "base_url": "https://meusite.example",
+      "mirrors": ["https://www.meusite.example"],
+      "types": ["movie", "series"],
+      "selectors": {
+        "articles": ["article.post", "article"],
+        "links": ["h2.entry-title a", "h2 a"]
+      },
+      "search_path": "/",
+      "query_param": "s",
+      "max_detail_pages": 10,
+      "enabled": true,
+      "description": "Catálogo PT-BR"
+    }
+  ]
+}
+```
+
+Regras do schema (Pydantic, `extra=forbid`): `id` minúsculo sem colidir com fonte nativa, `base_url`/`mirrors` só `https` em domínio público (sem IP, `localhost`/`.local`, porta alternativa, credenciais, query ou fragmento), até 20 fontes e 4 mirrors, seletores CSS com lista de caracteres e tamanho limitados. As fontes do manifesto rodam no `/manifest.json` padrão e no painel local; links com seleção explícita de fontes (`/sources/...`) continuam usando apenas as fontes marcadas. A chave de cache de busca inclui uma impressão digital do manifesto, então aprovar um manifesto invalida resultados antigos.
+
+**Atualização remota assinada (Ed25519).** Defina `SOURCE_MANIFEST_URL` (URL https de um envelope `{"manifest": ..., "signature": ...}`) e `SOURCE_MANIFEST_PUBLIC_KEY` (chave pública base64). Um worker verifica o manifesto a cada `SOURCE_MANIFEST_INTERVAL_SECONDS` (padrão 6 h). Se a assinatura ou o schema falharem, nada muda e o erro fica registrado. Se o manifesto mudar, ele é guardado como **pendente**: abra o painel local (`/configure` com `ENABLE_LOCAL_PANEL=true`), vá em **Fontes → Manifesto de fontes**, confira o diff (adicionada/removida/alterada e campos) e clique em **Aprovar** (ou **Descartar**). A aprovação promove o pendente a último conhecido bom e recarrega o agregador sem reiniciar. `SOURCE_MANIFEST_AUTO_APPROVE=true` dispensa a revisão manual (confia só na assinatura). Para gerar chaves e assinar:
+
+```bash
+python -m app.tools.source_manifest generate-key --key-file manifest.key
+python -m app.tools.source_manifest sign --manifest sources.json --key-file manifest.key --out signed.json
+python -m app.tools.source_manifest verify --file signed.json --public-key <chave-publica-base64>
+```
+
+## Cache por fonte, stale-while-revalidate e trust score
+
+- **Cache por fonte:** cada scraper guarda o próprio resultado em `src:v1:{fonte}:{imdb}:{tipo}[:temporada:episódio]:q={hash}` (o hash cobre título da rodada e título original; fontes declarativas incluem a impressão digital do manifesto). Uma busca com seleção de fontes diferente reaproveita o que já está fresco e só consulta na rede as fontes que faltam. Erro/timeout não é cacheado; vazio confirmado usa o TTL curto de `NEGATIVE_CACHE_TTL_SECONDS`.
+- **Stale-while-revalidate:** depois de `SOURCE_CACHE_TTL_SECONDS` (padrão 1 h), o resultado vencido continua sendo servido na hora durante `SOURCE_CACHE_STALE_SECONDS` (padrão 3 h) e a fonte é revalidada em segundo plano (uma tarefa por chave, com timeout e registro em saúde/trust). `0` no stale desliga o SWR; `PER_SOURCE_CACHE_ENABLED=false` desliga o cache por fonte.
+- **Trust score:** cada execução real de fonte registra sucesso, vazio, erro, latência (EWMA) e rendimento. O score 0–100 combina taxa de sucesso (60%), latência (20%) e rendimento médio por busca bem-sucedida (20%), puxado para 50 quando há menos de 5 amostras. Ele alimenta: (1) o desempate na ordenação de resultados, como último critério depois de seeders; (2) o limiar do circuit breaker — fonte confiável tolera até `base+2` falhas, histórico ruim abre com 2, sempre respeitando a amostra mínima de 5; (3) o roteamento com budget curto: com até 3 s restantes, fonte com 5+ chamadas e score abaixo de 35 é pulada; (4) o `/health`, que mostra `trust` (score, chamadas, sucessos, falhas, latência e rendimento médio) por fonte. O estado fica em memória e é persistido em `source_trust:v1` (30 dias), restaurado no startup e salvo no shutdown. `SOURCE_TRUST_ENABLED=false` desliga o ajuste sem apagar as métricas.
+
 ## Source Watch e polidez com as fontes
 
-Toda segunda-feira (e sob demanda) o workflow [Source Watch](.github/workflows/source-watch.yml) roda `python -m app.tools.source_audit` contra cada fonte habilitada usando uma amostra pequena de filme e de série. O relatório JSON vira artefato, resumo no job summary e, quando alguma fonte falha (timeout/erro), uma issue aberta ou atualizada com a etiqueta `source-watch`. Para rodar localmente:
+Toda segunda-feira (e sob demanda) o workflow [Source Watch](.github/workflows/source-watch.yml) roda `python -m app.tools.source_audit` contra cada fonte habilitada (amostra de filme e de série) e `python -m app.tools.public_addons_check` contra o catálogo de addons públicos. Os relatórios JSON viram artefato, resumo no job summary e, quando alguma fonte aprovada falha (timeout/erro), uma issue aberta ou atualizada com a etiqueta `source-watch`. Entrada ainda não aprovada que falha fica como `pendente de aprovação` e não abre issue. Para rodar localmente:
 
 ```bash
 python -m app.tools.source_audit --source eztv --source tpb --json reports/source-audit.json
-python -m app.tools.source_watch --report reports/source-audit.json
+python -m app.tools.public_addons_check --json reports/public-addons.json
+python -m app.tools.source_watch --report reports/source-audit.json --report reports/public-addons.json
 ```
 
 No `BaseScraper`, todas as fontes agora respeitam um intervalo mínimo entre requisições à mesma origem (`SCRAPER_HOST_MIN_INTERVAL_SECONDS`, padrão `0.15`; `0` desliga) e serializam pedidos simultâneos ao mesmo host. Fontes que declaram `RESPECT_ROBOTS = True` (os conectores novos) consultam o `robots.txt` da origem com cache de uma hora e liberam quando ele não existe ou não pode ser lido. `_get_bytes_limited(..., cache_ttl=...)` guarda corpo e validadores (`ETag`/`Last-Modified`) e revalida com `If-None-Match`/`If-Modified-Since`, reaproveitando o corpo em um `304`; o manifesto do BeTor já usa esse cache curto.
@@ -399,6 +453,18 @@ docker run -p 8000:8000 -v $(pwd)/data:/app/data tupistream
 | `SCRAPER_HOST_MIN_INTERVAL_SECONDS` | `0.15` | Intervalo mínimo entre requisições do mesmo scraper à mesma origem (`0` desliga) |
 | `ENABLE_EZTV` | `false` | Piloto: séries pela API JSON do EZTV (busca pelo número do IMDb) |
 | `ENABLE_TPB` | `false` | Piloto: The Pirate Bay pela API JSON do apibay |
+| `ENABLE_TORZNAB` | `false` | Piloto: consulta os endpoints Torznab de `TORZNAB_URLS` |
+| `TORZNAB_URLS` | vazio | Até 5 URLs de API Torznab com a chave, separadas por `;` |
+| `TORZNAB_TIMEOUT_SECONDS` | `6` | Tempo máximo por endpoint Torznab em segundos |
+| `ENABLE_PUBLIC_ADDONS` | `false` | Consulta os addons públicos aprovados do catálogo curado |
+| `SOURCE_MANIFEST_URL` | vazio | URL https do manifesto remoto assinado (`{"manifest", "signature"}`) |
+| `SOURCE_MANIFEST_PUBLIC_KEY` | vazio | Chave pública Ed25519 base64 que verifica o manifesto remoto |
+| `SOURCE_MANIFEST_INTERVAL_SECONDS` | `21600` | Intervalo da verificação do manifesto remoto (6 h) |
+| `SOURCE_MANIFEST_AUTO_APPROVE` | `false` | Aprova sozinho manifesto remoto válido, sem revisão no painel |
+| `PER_SOURCE_CACHE_ENABLED` | `true` | Cache de resultado por fonte, composto pela seleção |
+| `SOURCE_CACHE_TTL_SECONDS` | `3600` | Tempo em que o resultado por fonte é considerado fresco |
+| `SOURCE_CACHE_STALE_SECONDS` | `10800` | Janela extra em que o resultado vencido é servido e revalidado em segundo plano |
+| `SOURCE_TRUST_ENABLED` | `true` | Trust score por fonte (desempate, circuit breaker, budget curto e `/health`) |
 | `LOG_LEVEL` | `info` | Nível de log |
 | `CACHE_TTL` | `3600` | Tempo de cache em segundos |
 | `CACHE_DB_PATH` | `data/cache.db` | Banco SQLite de cache |

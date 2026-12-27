@@ -105,6 +105,33 @@ class Settings(BaseSettings):
     # (séries por IMDb) e The Pirate Bay pelo JSON público do apibay.
     ENABLE_EZTV: bool = False
     ENABLE_TPB: bool = False
+    # Torznab/Newznab genérico: até 5 URLs de API (com a chave) separadas por
+    # ";". Ex.: Prowlarr/Jackett ou qualquer indexador com Torznab.
+    ENABLE_TORZNAB: bool = False
+    TORZNAB_URLS: str = ""
+    TORZNAB_TIMEOUT_SECONDS: float = Field(default=6.0, ge=1.0, le=15.0)
+    # Registro curado de addons Stremio públicos (app/data/public_addons.json).
+    # Desligado por padrão: só entram as entradas aprovadas no catálogo.
+    ENABLE_PUBLIC_ADDONS: bool = False
+    # ── Manifesto declarativo de fontes ──
+    # Manifesto remoto assinado (Ed25519): exige URL https e chave pública
+    # base64. Sem os dois, só o manifesto empacotado (app/data/sources.json) vale.
+    SOURCE_MANIFEST_URL: str = ""
+    SOURCE_MANIFEST_PUBLIC_KEY: str = ""
+    SOURCE_MANIFEST_INTERVAL_SECONDS: int = Field(default=6 * 3600, ge=300, le=7 * 86400)
+    # Aprova automaticamente manifesto remoto válido (sem revisão no painel).
+    SOURCE_MANIFEST_AUTO_APPROVE: bool = False
+
+    # ── Cache por fonte e trust score ──
+    # Cada scraper guarda o próprio resultado (composto pela seleção de fontes).
+    PER_SOURCE_CACHE_ENABLED: bool = True
+    SOURCE_CACHE_TTL_SECONDS: int = Field(default=3600, ge=0, le=86400)
+    # Depois do TTL "fresco", o resultado vencido é servido na hora e a fonte é
+    # revalidada em segundo plano (stale-while-revalidate). 0 desliga o SWR.
+    SOURCE_CACHE_STALE_SECONDS: int = Field(default=10800, ge=0, le=7 * 86400)
+    # Trust score por fonte: desempate na ordenação, limiar do circuit breaker,
+    # pulo de fonte ruim com budget curto e exibição no /health.
+    SOURCE_TRUST_ENABLED: bool = True
     # Migração opcional dos presets P2P brasileiros de 1.3.0 e 1.3.1.
     UPGRADE_LEGACY_BR_PRESETS: bool = False
     ENABLE_INDEX_BR: bool = True

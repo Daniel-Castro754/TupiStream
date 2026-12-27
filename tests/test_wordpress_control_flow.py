@@ -13,7 +13,10 @@ class TestBuscarQueryFluxosDeControle:
     @pytest.mark.asyncio
     async def test_sem_resposta_de_nenhum_mirror_retorna_vazio(self, scraper_cls):
         scraper = scraper_cls()
-        with patch.object(scraper, "_get_with_fallback", AsyncMock(return_value=None)):
+        with (
+            patch.object(scraper, "_get_with_fallback", AsyncMock(return_value=None)),
+            patch.object(scraper, "_links_do_feed", AsyncMock(return_value=[])),
+        ):
             resultados = await scraper.search("Filme", "tt0000000", "movie")
 
         assert resultados == []
@@ -26,7 +29,10 @@ class TestBuscarQueryFluxosDeControle:
         response.url = "https://site.com/?s=Filme"
         response.text = "<html><body><div>nenhum resultado encontrado</div></body></html>"
 
-        with patch.object(scraper, "_get_with_fallback", AsyncMock(return_value=response)):
+        with (
+            patch.object(scraper, "_get_with_fallback", AsyncMock(return_value=response)),
+            patch.object(scraper, "_links_do_feed", AsyncMock(return_value=[])),
+        ):
             resultados = await scraper.search("Filme", "tt0000000", "movie")
 
         assert resultados == []
