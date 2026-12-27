@@ -37,6 +37,7 @@ from app.scrapers.torrentsdb import TorrentsDBScraper
 from app.scrapers.torznab import TorznabScraper
 from app.scrapers.youtube_video import YouTubeVideoProvider
 from app.scrapers.yts import YTSScraper
+from app.services import source_manifest
 from app.services.cache import CacheWriteError, cache
 from app.services.configuration_store import MAX_ADDON_URLS
 from app.services.drive_library import (
@@ -399,7 +400,10 @@ class StreamAggregator:
     """Agrega resultados de múltiplos scrapers e integra com Real-Debrid"""
 
     def __init__(self) -> None:
-        self.scrapers: list[BaseScraper] = _build_scraper_list()
+        self._builtin_scrapers: list[BaseScraper] = _build_scraper_list()
+        self._manifest_scrapers: list[BaseScraper] = source_manifest.active_scrapers()
+        self._registrar_manifestos()
+        self.scrapers: list[BaseScraper] = [*self._builtin_scrapers, *self._manifest_scrapers]
         self.direct_providers: list[DirectProvider] = _build_direct_list()
         self._inflight: dict[str, asyncio.Task[list[TorrentResult]]] = {}
         self._inflight_guard = asyncio.Lock()
@@ -418,6 +422,27 @@ class StreamAggregator:
             }
             for scraper in [*self.scrapers, *self.direct_providers]
         }
+
+    def _registrar_manifestos(self) -> None:
+        """Mapeia as classes do manifesto para os ids (filtro por seleção)."""
+        for scraper in self._manifest_scrapers:
+            source_id = getattr(scraper, "source_id", "")
+            if source_id:
+                SOURCE_ID_BY_CLASS[type(scraper)] = source_id
+
+    async def apply_manifest(self) -> None:
+        """Recarrega as fontes declarativas após aprovar um manifesto."""
+        antigos, self._manifest_scrapers = (
+            self._manifest_scrapers,
+            source_manifest.active_scrapers(),
+        )
+        self._registrar_manifestos()
+        self.scrapers = [*self._builtin_scrapers, *self._manifest_scrapers]
+        for scraper in antigos:
+            try:
+                await scraper.close()
+            except Exception:
+                pass
 
     async def restore_health_from_cache(self) -> None:
         """
@@ -808,7 +833,8 @@ class StreamAggregator:
                 expansion &= selected_sources
             first = selected_sources
             if expansion:
-                first = (TORRENT_SOURCE_IDS if first is None else first) - expansion
+                base_ids = TORRENT_SOURCE_IDS | source_manifest.enabled_source_ids()
+                first = (base_ids if first is None else first) - expansion
                 remaining -= min(2.5, remaining / 2)
             if remaining > MIN_BUDGET_SCRAPERS and first != frozenset():
                 resultado = await self._run_scrapers(
@@ -1015,8 +1041,13 @@ class StreamAggregator:
                 selected_sources & TORRENT_SOURCE_IDS if selected_sources is not None else None
             )
             if torrent_selected is not None:
-                source_key = ",".join(ordered_source_ids(torrent_selected)) or "none"
+                ordered = ordered_source_ids(torrent_selected)
+                manifest_in = sorted(i for i in torrent_selected if i not in ALL_SOURCE_IDS)
+                source_key = ",".join([*ordered, *manifest_in]) or "none"
                 cache_key = f"{cache_key}:sources={source_key}"
+            manifest_tag = source_manifest.cache_tag()
+            if manifest_tag:
+                cache_key += f":mf={manifest_tag}"
             if preferences:
                 cache_key += ":panel-raw-v1"
             if (torrent_selected is None or "betor" in torrent_selected) and settings.ENABLE_BETOR:
@@ -1046,7 +1077,12 @@ class StreamAggregator:
 
         meta = {}
         if preferences:
-            available = TORRENT_SOURCE_IDS if selected_sources is None else selected_sources
+            # Manifesto só entra em links sem seleção explícita de fontes.
+            available = (
+                TORRENT_SOURCE_IDS | source_manifest.enabled_source_ids()
+                if selected_sources is None
+                else selected_sources
+            )
             # Fontes novas fora da lista fixa do painel (ex.: eztv, tpb) não
             # têm coluna no perfil; quando habilitadas, entram como primárias.
             habilitadas = {
@@ -2085,6 +2121,35 @@ class StreamAggregator:
                 }
             if isinstance(instance, BeTorScraper):
                 data["catalog"] = dict(instance.catalog_status)
+            items.append(data)
+        for scraper in self._manifest_scrapers:
+            source_id = getattr(scraper, "source_id", "")
+            data = dict(self.source_health.get(scraper.name, {"status": "not_checked"}))
+            data.setdefault("last_count", None)
+            data.setdefault("last_error", None)
+            data.setdefault("last_elapsed_ms", None)
+            data.setdefault("last_checked_at", None)
+            data.setdefault("consecutive_failures", 0)
+            origens = {
+                BaseScraper._origin(url)
+                for url in [scraper.base_url, *getattr(scraper, "_fallback_urls", [])]
+                if BaseScraper._origin(url)
+            }
+            data.update(
+                id=source_id,
+                source=scraper.name,
+                flag="manifest",
+                enabled=True,
+                manifest=True,
+                active_origin=BaseScraper._origin(scraper.base_url),
+                configured_mirrors=len(origens),
+            )
+            skip_until = data.pop("skip_until", None)
+            remaining = max(0, round(skip_until - agora)) if skip_until else 0
+            data["cooldown_remaining_seconds"] = remaining
+            if remaining:
+                data["status_before_cooldown"] = data.get("status", "error")
+                data["status"] = "cooldown"
             items.append(data)
         return items
 

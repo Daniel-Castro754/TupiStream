@@ -29,6 +29,7 @@ from app.routes.stream import (
 )
 from app.routes.stream import router as stream_router
 from app.scrapers.betor import BeTorScraper
+from app.services import source_manifest
 from app.services.cache import cache
 
 # Configura logging
@@ -66,6 +67,10 @@ async def lifespan(app: FastAPI):
     await aggregator.restore_health_from_cache()
     catalogs = [asyncio.create_task(s.maintain()) for s in aggregator.scrapers
                 if isinstance(s, BeTorScraper)]
+    if source_manifest.remote_configured():
+        # Manifesto remoto assinado: baixa, valida e deixa pendente para
+        # aprovação no painel local (ou aprova sozinho se AUTO_APPROVE).
+        catalogs.append(asyncio.create_task(source_manifest.manifest_worker()))
     janitor = asyncio.create_task(_limpeza_periodica_do_cache())
     logger.info("=" * 50)
     logger.info("🇧🇷 Tupi Stream iniciado!")
