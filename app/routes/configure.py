@@ -81,6 +81,14 @@ SCRAPER_UI_INFO: dict[str, dict[str, str]] = {
         "emoji": "&#x1F510;",
         "description": "Busca pública bloqueada por 403; magnets de tópicos podem exigir login.",
     },
+    "ENABLE_EZTV": {
+        "emoji": "&#x1F4FA;",
+        "description": "Séries de TV por ID IMDb pela API JSON do EZTV, com mirrors oficiais.",
+    },
+    "ENABLE_TPB": {
+        "emoji": "&#x1F3F4;&#x200D;&#x2620;&#xFE0F;",
+        "description": "The Pirate Bay pela API JSON do apibay; catálogo internacional.",
+    },
 }
 
 STABILITY_LABELS: dict[str, str] = {
@@ -110,6 +118,8 @@ SOURCE_TYPE_BY_FLAG = {
     "ENABLE_TORRENT_GALAXY": "HTML",
     "ENABLE_1337X": "HTML",
     "ENABLE_RUTRACKER": "HTML / fórum",
+    "ENABLE_EZTV": "API JSON",
+    "ENABLE_TPB": "API JSON",
 }
 
 # Fontes instaveis ficam disponiveis para escolha, mas nao consomem recursos
@@ -128,6 +138,9 @@ OPTIONAL_SOURCE_FLAGS = frozenset(
         "ENABLE_COMMONS_VIDEO",
         "ENABLE_YOUTUBE",
         "ENABLE_TMDB_WATCH",
+        # Conectores novos por API JSON: opt-in.
+        "ENABLE_EZTV",
+        "ENABLE_TPB",
     }
 )
 

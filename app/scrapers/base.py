@@ -4,8 +4,10 @@ import ipaddress
 import logging
 import time
 from abc import ABC, abstractmethod
+from contextlib import asynccontextmanager
 from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin, urlparse
+from urllib.robotparser import RobotFileParser
 
 import httpx
 
@@ -34,6 +36,10 @@ RETRY_BACKOFF_SECONDS = 0.4
 MAX_TRACKED_REQUEST_ERRORS = 256
 MAX_REDIRECTS = 5
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+ROBOTS_TTL_SECONDS = 3600
+ROBOTS_MAX_BYTES = 64 * 1024
+ROBOTS_MAX_ORIGINS = 64
+BYTE_CACHE_MAX_ENTRIES = 32
 
 # Headers realistas para evitar bloqueio
 DEFAULT_HEADERS = {
@@ -79,9 +85,22 @@ class BaseScraper(ABC):
     SUPPORTED_TYPES = ("movie", "series")
     rate_limited_until: float = 0.0
 
+    # Polidez com o host. O intervalo mínimo entre requisições à mesma origem
+    # vale para todos os scrapers (settings.SCRAPER_HOST_MIN_INTERVAL_SECONDS
+    # ou HOST_MIN_INTERVAL_SECONDS da subclasse, o maior dos dois). Já o
+    # robots.txt é opt-in por subclasse: buscá-lo gasta uma requisição extra
+    # por origem e os scrapers antigos foram testados sem essa etapa.
+    HOST_MIN_INTERVAL_SECONDS: float = 0.0
+    RESPECT_ROBOTS: bool = False
+
     def __init__(self) -> None:
         self._default_last_error: str | None = None
         self._last_errors_by_req_id: dict[str, str | None] = {}
+        self._host_locks: dict[str, asyncio.Lock] = {}
+        self._host_next_at: dict[str, float] = {}
+        self._host_gate = asyncio.Lock()
+        self._robots: dict[str, tuple[float, RobotFileParser | None]] = {}
+        self._byte_cache: dict[str, tuple[float, bytes, dict[str, str]]] = {}
         self.client = httpx.AsyncClient(
             headers=DEFAULT_HEADERS,
             verify=SCRAPER_TLS,
@@ -130,6 +149,72 @@ class BaseScraper(ABC):
             self.last_error = "HTTP 429: limite de requisições"
             return True
         return False
+
+    def _host_interval(self) -> float:
+        return max(self.HOST_MIN_INTERVAL_SECONDS, settings.SCRAPER_HOST_MIN_INTERVAL_SECONDS)
+
+    @asynccontextmanager
+    async def _host_turn(self, url: str):
+        """Serializa e espaça requisições à mesma origem.
+
+        Segura o lock do host durante a requisição e garante o intervalo
+        mínimo antes da próxima. Dois pedidos simultâneos ao mesmo site saem
+        um de cada vez, o que reduz bloqueio por excesso de requisições.
+        """
+        interval = self._host_interval()
+        host = (urlparse(url).hostname or "").lower()
+        if interval <= 0 or not host:
+            yield
+            return
+        async with self._host_gate:
+            lock = self._host_locks.get(host)
+            if lock is None:
+                lock = asyncio.Lock()
+                self._host_locks[host] = lock
+        async with lock:
+            wait = self._host_next_at.get(host, 0.0) - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._host_next_at[host] = time.monotonic() + interval
+            yield
+
+    async def _robots_for(self, origin: str) -> RobotFileParser | None:
+        """robots.txt da origem com cache de 1h; None quando não há regra legível."""
+        agora = time.monotonic()
+        cached = self._robots.get(origin)
+        if cached and cached[0] > agora:
+            return cached[1]
+        parser: RobotFileParser | None = None
+        try:
+            robots_url = f"{origin}/robots.txt"
+            async with self._host_turn(robots_url):
+                response = await self.client.get(robots_url, follow_redirects=False)
+            if response.status_code == 200:
+                texto = response.text[:ROBOTS_MAX_BYTES]
+                parser = RobotFileParser()
+                parser.parse(texto.splitlines())
+        except Exception:
+            # Sem robots.txt legível (rede, 4xx/5xx, challenge), libera: a
+            # ausência de regra não pode derrubar a fonte.
+            parser = None
+        if len(self._robots) >= ROBOTS_MAX_ORIGINS:
+            self._robots.clear()
+        self._robots[origin] = (agora + ROBOTS_TTL_SECONDS, parser)
+        return parser
+
+    async def _robots_allows(self, url: str) -> bool:
+        if not self.RESPECT_ROBOTS:
+            return True
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return True
+        parser = await self._robots_for(f"{parsed.scheme}://{parsed.netloc}")
+        if parser is None:
+            return True
+        try:
+            return parser.can_fetch(DEFAULT_HEADERS["User-Agent"], url)
+        except Exception:
+            return True
 
     def _log_prefix(self) -> str:
         """Prefixo de log com req_id do contexto atual."""
@@ -271,7 +356,8 @@ class BaseScraper(ABC):
                 )
                 return None
 
-            response = await self.client.get(current, follow_redirects=False)
+            async with self._host_turn(current):
+                response = await self.client.get(current, follow_redirects=False)
             status = response.status_code
             if status not in _REDIRECT_STATUSES:
                 return response
@@ -329,6 +415,10 @@ class BaseScraper(ABC):
         """
         prefix = self._log_prefix()
         self.last_error = None
+        if not await self._robots_allows(url):
+            self.last_error = "robots.txt não permite a consulta"
+            logger.info(f"{prefix} robots.txt recusou: {url[:120]}")
+            return None
         if self._rate_limited():
             return None
         tentativas_totais = retries + 1
@@ -440,18 +530,38 @@ class BaseScraper(ABC):
             return True
         return self._url_permitida(url_final)
 
-    async def _get_bytes_limited(self, url: str, max_bytes: int) -> bytes | None:
+    async def _get_bytes_limited(
+        self, url: str, max_bytes: int, *, cache_ttl: float = 0.0
+    ) -> bytes | None:
         """
         Baixa bytes em streaming e aborta antes de materializar corpo enorme.
 
         Redirects são seguidos manualmente, com a mesma política SSRF de
         `_get`. Isso é necessário para o Internet Archive: `archive.org`
         entrega o `.torrent` por um CDN como `dn710105.ca.archive.org`.
+
+        Com `cache_ttl > 0` guarda corpo e validadores (ETag/Last-Modified) em
+        memória: dentro do TTL não há rede; depois, a próxima busca é
+        condicional (If-None-Match/If-Modified-Since) e um 304 reaproveita o
+        corpo guardado. Indicado para manifestos e listas que mudam pouco.
         """
         prefix = self._log_prefix()
         self.last_error = None
+        if not await self._robots_allows(url):
+            self.last_error = "robots.txt não permite a consulta"
+            return None
         if self._rate_limited():
             return None
+        cacheado = self._byte_cache.get(url) if cache_ttl > 0 else None
+        if cacheado is not None and cacheado[0] > time.monotonic():
+            return cacheado[1]
+        condicionais: dict[str, str] = {}
+        if cacheado is not None:
+            if cacheado[2].get("etag"):
+                condicionais["If-None-Match"] = cacheado[2]["etag"]
+            if cacheado[2].get("last-modified"):
+                condicionais["If-Modified-Since"] = cacheado[2]["last-modified"]
+
         current = url
         try:
             for hop in range(MAX_REDIRECTS + 1):
@@ -465,69 +575,99 @@ class BaseScraper(ABC):
                     self.last_error = "IP privado/nao global recusado"
                     return None
 
-                async with self.client.stream(
-                    "GET", current, follow_redirects=False
-                ) as response:
-                    status = response.status_code
-                    if status == 429:
-                        self._rate_limited(response)
-                        return None
-                    if status in _REDIRECT_STATUSES:
-                        if hop >= MAX_REDIRECTS:
-                            self.last_error = f"mais de {MAX_REDIRECTS} redirects"
+                extra = condicionais if hop == 0 and condicionais else None
+                async with self._host_turn(current):
+                    if extra:
+                        requisicao = self.client.stream(
+                            "GET", current, follow_redirects=False, headers=extra
+                        )
+                    else:
+                        requisicao = self.client.stream(
+                            "GET", current, follow_redirects=False
+                        )
+                    async with requisicao as response:
+                        status = response.status_code
+                        if status == 429:
+                            self._rate_limited(response)
                             return None
-                        location = response.headers.get("location")
-                        if not isinstance(location, str) or not location.strip():
-                            self.last_error = "redirect sem Location valido"
-                            return None
-                        try:
-                            next_url = urljoin(
-                                str(getattr(response, "url", None) or current),
-                                location.strip(),
-                            )
-                        except ValueError:
-                            self.last_error = "Location invalido"
-                            return None
-                        if (
-                            urlparse(current).scheme == "https"
-                            and urlparse(next_url).scheme != "https"
-                        ):
-                            self.last_error = "redirect rebaixou HTTPS para HTTP"
-                            return None
-                        if not self._url_permitida(next_url):
-                            self.last_error = "redirect para host nao permitido"
-                            return None
-                        next_host = (
-                            urlparse(next_url).hostname or ""
-                        ).lower().rstrip(".")
-                        if not self._literal_ip_is_global(next_host):
-                            self.last_error = "redirect para IP privado/nao global"
-                            return None
-                        current = next_url
-                        continue
+                        if status in _REDIRECT_STATUSES:
+                            if hop >= MAX_REDIRECTS:
+                                self.last_error = f"mais de {MAX_REDIRECTS} redirects"
+                                return None
+                            location = response.headers.get("location")
+                            if not isinstance(location, str) or not location.strip():
+                                self.last_error = "redirect sem Location valido"
+                                return None
+                            try:
+                                next_url = urljoin(
+                                    str(getattr(response, "url", None) or current),
+                                    location.strip(),
+                                )
+                            except ValueError:
+                                self.last_error = "Location invalido"
+                                return None
+                            if (
+                                urlparse(current).scheme == "https"
+                                and urlparse(next_url).scheme != "https"
+                            ):
+                                self.last_error = "redirect rebaixou HTTPS para HTTP"
+                                return None
+                            if not self._url_permitida(next_url):
+                                self.last_error = "redirect para host nao permitido"
+                                return None
+                            next_host = (
+                                urlparse(next_url).hostname or ""
+                            ).lower().rstrip(".")
+                            if not self._literal_ip_is_global(next_host):
+                                self.last_error = "redirect para IP privado/nao global"
+                                return None
+                            current = next_url
+                            continue
 
-                    response.raise_for_status()
-                    content_length = response.headers.get("content-length")
-                    if content_length:
-                        try:
-                            declared = int(content_length)
-                        except ValueError:
-                            declared = 0
-                        if declared > max_bytes:
-                            raise ResponseTooLargeError(
-                                f"Content-Length {declared} excede limite {max_bytes}"
+                        if status == 304 and extra and cacheado is not None:
+                            self._byte_cache[url] = (
+                                time.monotonic() + cache_ttl,
+                                cacheado[1],
+                                cacheado[2],
                             )
+                            return cacheado[1]
 
-                    chunks: list[bytes] = []
-                    total = 0
-                    async for chunk in response.aiter_bytes():
-                        total += len(chunk)
-                        if total > max_bytes:
-                            raise ResponseTooLargeError(
-                                f"resposta excede limite de {max_bytes} bytes"
+                        response.raise_for_status()
+                        content_length = response.headers.get("content-length")
+                        if content_length:
+                            try:
+                                declared = int(content_length)
+                            except ValueError:
+                                declared = 0
+                            if declared > max_bytes:
+                                raise ResponseTooLargeError(
+                                    f"Content-Length {declared} excede limite {max_bytes}"
+                                )
+
+                        chunks: list[bytes] = []
+                        total = 0
+                        async for chunk in response.aiter_bytes():
+                            total += len(chunk)
+                            if total > max_bytes:
+                                raise ResponseTooLargeError(
+                                    f"resposta excede limite de {max_bytes} bytes"
+                                )
+                            chunks.append(chunk)
+                        body = b"".join(chunks)
+                        if cache_ttl > 0:
+                            validadores = {
+                                nome: response.headers[nome]
+                                for nome in ("etag", "last-modified")
+                                if response.headers.get(nome)
+                            }
+                            if len(self._byte_cache) >= BYTE_CACHE_MAX_ENTRIES:
+                                self._byte_cache.clear()
+                            self._byte_cache[url] = (
+                                time.monotonic() + cache_ttl,
+                                body,
+                                validadores,
                             )
-                        chunks.append(chunk)
-                    return b"".join(chunks)
+                        return body
             return None
         except ResponseTooLargeError as exc:
             self.last_error = str(exc)

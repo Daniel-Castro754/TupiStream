@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings
 
 DEFAULT_BASE_URL = "http://localhost:8000"
@@ -92,11 +93,18 @@ class Settings(BaseSettings):
 
     # ── Scrapers — timeout por scraper ──
     SCRAPER_TIMEOUT_SECONDS: float = 8.0
+    # Intervalo mínimo entre requisições do mesmo scraper à mesma origem
+    # (0 desliga). Vale para todos os scrapers e reduz bloqueio por excesso.
+    SCRAPER_HOST_MIN_INTERVAL_SECONDS: float = Field(default=0.15, ge=0.0, le=5.0)
 
     # ── Scrapers — feature flags ──
     # Fontes verificadas / úteis (ativas por padrão)
     ENABLE_APACHE_TORRENT: bool = True
     ENABLE_COMANDO_FILMES: bool = True
+    # Conectores novos (opt-in, como os demais pilotos): EZTV por API JSON
+    # (séries por IMDb) e The Pirate Bay pelo JSON público do apibay.
+    ENABLE_EZTV: bool = False
+    ENABLE_TPB: bool = False
     # Migração opcional dos presets P2P brasileiros de 1.3.0 e 1.3.1.
     UPGRADE_LEGACY_BR_PRESETS: bool = False
     ENABLE_INDEX_BR: bool = True

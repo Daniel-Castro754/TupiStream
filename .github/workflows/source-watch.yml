@@ -1,0 +1,77 @@
+name: Source Watch
+
+on:
+  schedule:
+    # Toda segunda-feira às 06:17 UTC (03:17 de Brasília).
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: source-watch
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Instalar dependências (versões travadas)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Auditar fontes
+        continue-on-error: true
+        run: python -m app.tools.source_audit --json reports/source-audit.json --timeout 15
+
+      - name: Publicar relatório como artefato
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-audit
+          path: reports/source-audit.json
+          if-no-files-found: warn
+
+      - name: Resumir no job summary
+        if: always()
+        run: |
+          if [ -f reports/source-audit.json ]; then
+            python -m app.tools.source_watch --report reports/source-audit.json --summary "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Abrir ou atualizar issue com fontes com falha
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ ! -f reports/source-audit.json ]; then
+            echo "Relatório não foi gerado; nada a publicar."
+            exit 0
+          fi
+          FAILED="$(python -m app.tools.source_watch --report reports/source-audit.json --failed-count)"
+          echo "Fontes com falha: $FAILED"
+          if [ "$FAILED" = "0" ]; then
+            exit 0
+          fi
+          python -m app.tools.source_watch --report reports/source-audit.json --markdown reports/source-watch.md
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          printf '\n[Ver execução completa](%s)\n' "$RUN_URL" >> reports/source-watch.md
+          gh label create source-watch --color 0e8a16 --description "Relatório automático do Source Watch" 2>/dev/null || true
+          EXISTING="$(gh issue list --label source-watch --state open --json number --jq '.[0].number' || true)"
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body-file reports/source-watch.md
+          else
+            gh issue create --title "Source Watch: fontes com falha" --label source-watch --body-file reports/source-watch.md
+          fi

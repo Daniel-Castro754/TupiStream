@@ -4,6 +4,7 @@
 *.pyd
 .env
 data/
+reports/
 venv/
 .venv/
 *.db
