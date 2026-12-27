@@ -35,19 +35,27 @@ jobs:
         continue-on-error: true
         run: python -m app.tools.source_audit --json reports/source-audit.json --timeout 15
 
-      - name: Publicar relatório como artefato
+      - name: Auditar addons públicos do catálogo
+        continue-on-error: true
+        run: python -m app.tools.public_addons_check --json reports/public-addons.json --timeout 12
+
+      - name: Publicar relatórios como artefato
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: source-audit
-          path: reports/source-audit.json
+          path: reports/*.json
           if-no-files-found: warn
 
       - name: Resumir no job summary
         if: always()
         run: |
-          if [ -f reports/source-audit.json ]; then
-            python -m app.tools.source_watch --report reports/source-audit.json --summary "$GITHUB_STEP_SUMMARY"
+          REPORTS=()
+          for arquivo in reports/source-audit.json reports/public-addons.json; do
+            [ -f "$arquivo" ] && REPORTS+=(--report "$arquivo")
+          done
+          if [ "${#REPORTS[@]}" -gt 0 ]; then
+            python -m app.tools.source_watch "${REPORTS[@]}" --summary "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Abrir ou atualizar issue com fontes com falha
@@ -56,16 +64,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ ! -f reports/source-audit.json ]; then
-            echo "Relatório não foi gerado; nada a publicar."
+          REPORTS=()
+          for arquivo in reports/source-audit.json reports/public-addons.json; do
+            [ -f "$arquivo" ] && REPORTS+=(--report "$arquivo")
+          done
+          if [ "${#REPORTS[@]}" -eq 0 ]; then
+            echo "Nenhum relatório foi gerado; nada a publicar."
             exit 0
           fi
-          FAILED="$(python -m app.tools.source_watch --report reports/source-audit.json --failed-count)"
+          FAILED="$(python -m app.tools.source_watch "${REPORTS[@]}" --failed-count)"
           echo "Fontes com falha: $FAILED"
           if [ "$FAILED" = "0" ]; then
             exit 0
           fi
-          python -m app.tools.source_watch --report reports/source-audit.json --markdown reports/source-watch.md
+          python -m app.tools.source_watch "${REPORTS[@]}" --markdown reports/source-watch.md
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           printf '\n[Ver execução completa](%s)\n' "$RUN_URL" >> reports/source-watch.md
           gh label create source-watch --color 0e8a16 --description "Relatório automático do Source Watch" 2>/dev/null || true

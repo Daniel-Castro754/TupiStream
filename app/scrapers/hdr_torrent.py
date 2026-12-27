@@ -61,22 +61,19 @@ class HDRTorrentScraper(WordPressScraper):
         # codificação nenhuma pra URL.
         urls_busca = [f"{u}/?s={quote(query)}" for u in self._fallback_urls]
         response = await self._get_with_fallback(urls_busca)
-        if not response:
-            return resultados
-
-        soup = BeautifulSoup(response.text, "html.parser")
-
-        # Extrai links dos posts (padrão WordPress)
         links_posts: list[str] = []
-        for tag in soup.select("article a, .post a, h2 a, h3 a"):
-            # `href.startswith("http")` nao e validacao: aceitava localhost,
-            # IP privado e o endpoint de metadados de nuvem. _resolver_link
-            # resolve link relativo contra a pagina e confere o hostname
-            # contra os mirrors declarados.
-            link = self._resolver_link(tag.get("href", ""), str(response.url))
-            if link and link not in links_posts:
-                links_posts.append(link)
-
+        if response:
+            soup = BeautifulSoup(response.text, "html.parser")
+            # Extrai links dos posts (padrão WordPress). `href.startswith("http")`
+            # nao e validacao: _resolver_link resolve relativo contra a pagina e
+            # confere o hostname contra os mirrors declarados.
+            for tag in soup.select("article a, .post a, h2 a, h3 a"):
+                link = self._resolver_link(tag.get("href", ""), str(response.url))
+                if link and link not in links_posts:
+                    links_posts.append(link)
+        if not links_posts:
+            # Fallback: feed RSS de busca do próprio WordPress.
+            links_posts = await self._links_do_feed(query)
         if not links_posts:
             return resultados
 

@@ -74,6 +74,7 @@ O importador aceita até 64 KB, com até 8.192 caracteres em cada campo. O servi
 | 🗃️ TorrentsDB | Addon Stremio | Piloto (`ENABLE_TORRENTSDB`, desligada por padrão): filmes e episódios por IMDb, catálogo internacional, poucas opções PT-BR |
 | 📺 EZTV | API JSON | Piloto (`ENABLE_EZTV`, desligada por padrão): séries pelo ID IMDb numérico, com mirrors oficiais (`eztv.wf`, `eztv.tf`, `eztv.yt`), filtradas por temporada e episódio |
 | ☠️ The Pirate Bay | API JSON (apibay) | Piloto (`ENABLE_TPB`, desligada por padrão): catálogo internacional; filtra por relevância do título, IMDb quando presente e episódio nas séries |
+| 🔌 Torznab | Torznab / XML | Piloto (`ENABLE_TORZNAB`, desligado por padrão): até 5 endpoints em `TORZNAB_URLS` (Prowlarr, Jackett ou indexador compatível), com a chave embutida na URL e nunca exibida em log |
 
 ### Vídeo direto (sem torrent)
 
@@ -220,13 +221,20 @@ RANK_BY_AVAILABILITY=true
 - Para voltar à ordem anterior, defina `RANK_BY_AVAILABILITY=false`. As três fontes são independentes e vêm desativadas no servidor por padrão.
 - O EZTV e o The Pirate Bay (apibay) também são opt-in e vêm desligados por padrão; funcionam por API JSON, sem raspar HTML. O EZTV só consulta séries (pelo número do IMDb, fase `1` no lugar de `tt`). O apibay usa a categoria de vídeo e aplica os mesmos filtros de relevância das demais fontes. Em instalações com o painel V2 local, essas fontes novas entram como primárias assim que o administrador as habilita.
 
+## Torznab genérico, RSS e addons públicos
+
+- **Torznab/Newznab genérico:** com `ENABLE_TORZNAB=true`, `TORZNAB_URLS` aceita até cinco URLs de API separadas por `;`, já com a chave (ex.: `http://prowlarr.local:9696/1/api?apikey=CHAVE;http://jackett.local:9117/api/v2.0/indexers/all/results/torznab/api?apikey=CHAVE`). O servidor consulta `t=movie`/`t=tvsearch` com `imdbid` numérico, filtra por IMDb/relevância/episódio e usa os mirrors/agregadores que você já roda. A URL é tratada como segredo: só o host aparece em log, `/health` e rótulo do resultado. Como é configuração do administrador, endpoints na rede local são permitidos.
+- **RSS de busca nos sites WordPress:** quando a listagem HTML não traz links (ou falha), Apache Torrent, Comando Filmes e HDR Torrent caem para o feed RSS do próprio site (`?feed=rss2&s={consulta}`), tentando os mirrors declarados; os ímãs continuam sendo extraídos da página de cada post.
+- **Addons Stremio públicos (catálogo curado):** `app/data/public_addons.json` lista addons públicos com recurso `stream`. Só entram na busca as entradas com `approved: true` e apenas com `ENABLE_PUBLIC_ADDONS=true`; as consultas reutilizam o cliente SSRF-safe de `user_addons` (HTTPS, domínio público, IP validado, sem redirect, 1 MB) e aparecem no topo, depois de Drive/Mega. Novas entradas entram como `approved: false` e o Source Watch valida manifesto + uma busca de stream (`python -m app.tools.public_addons_check`) antes da aprovação.
+
 ## Source Watch e polidez com as fontes
 
-Toda segunda-feira (e sob demanda) o workflow [Source Watch](.github/workflows/source-watch.yml) roda `python -m app.tools.source_audit` contra cada fonte habilitada usando uma amostra pequena de filme e de série. O relatório JSON vira artefato, resumo no job summary e, quando alguma fonte falha (timeout/erro), uma issue aberta ou atualizada com a etiqueta `source-watch`. Para rodar localmente:
+Toda segunda-feira (e sob demanda) o workflow [Source Watch](.github/workflows/source-watch.yml) roda `python -m app.tools.source_audit` contra cada fonte habilitada (amostra de filme e de série) e `python -m app.tools.public_addons_check` contra o catálogo de addons públicos. Os relatórios JSON viram artefato, resumo no job summary e, quando alguma fonte aprovada falha (timeout/erro), uma issue aberta ou atualizada com a etiqueta `source-watch`. Entrada ainda não aprovada que falha fica como `pendente de aprovação` e não abre issue. Para rodar localmente:
 
 ```bash
 python -m app.tools.source_audit --source eztv --source tpb --json reports/source-audit.json
-python -m app.tools.source_watch --report reports/source-audit.json
+python -m app.tools.public_addons_check --json reports/public-addons.json
+python -m app.tools.source_watch --report reports/source-audit.json --report reports/public-addons.json
 ```
 
 No `BaseScraper`, todas as fontes agora respeitam um intervalo mínimo entre requisições à mesma origem (`SCRAPER_HOST_MIN_INTERVAL_SECONDS`, padrão `0.15`; `0` desliga) e serializam pedidos simultâneos ao mesmo host. Fontes que declaram `RESPECT_ROBOTS = True` (os conectores novos) consultam o `robots.txt` da origem com cache de uma hora e liberam quando ele não existe ou não pode ser lido. `_get_bytes_limited(..., cache_ttl=...)` guarda corpo e validadores (`ETag`/`Last-Modified`) e revalida com `If-None-Match`/`If-Modified-Since`, reaproveitando o corpo em um `304`; o manifesto do BeTor já usa esse cache curto.
@@ -399,6 +407,10 @@ docker run -p 8000:8000 -v $(pwd)/data:/app/data tupistream
 | `SCRAPER_HOST_MIN_INTERVAL_SECONDS` | `0.15` | Intervalo mínimo entre requisições do mesmo scraper à mesma origem (`0` desliga) |
 | `ENABLE_EZTV` | `false` | Piloto: séries pela API JSON do EZTV (busca pelo número do IMDb) |
 | `ENABLE_TPB` | `false` | Piloto: The Pirate Bay pela API JSON do apibay |
+| `ENABLE_TORZNAB` | `false` | Piloto: consulta os endpoints Torznab de `TORZNAB_URLS` |
+| `TORZNAB_URLS` | vazio | Até 5 URLs de API Torznab com a chave, separadas por `;` |
+| `TORZNAB_TIMEOUT_SECONDS` | `6` | Tempo máximo por endpoint Torznab em segundos |
+| `ENABLE_PUBLIC_ADDONS` | `false` | Consulta os addons públicos aprovados do catálogo curado |
 | `LOG_LEVEL` | `info` | Nível de log |
 | `CACHE_TTL` | `3600` | Tempo de cache em segundos |
 | `CACHE_DB_PATH` | `data/cache.db` | Banco SQLite de cache |

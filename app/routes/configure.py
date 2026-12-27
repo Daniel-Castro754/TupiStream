@@ -89,6 +89,10 @@ SCRAPER_UI_INFO: dict[str, dict[str, str]] = {
         "emoji": "&#x1F3F4;&#x200D;&#x2620;&#xFE0F;",
         "description": "The Pirate Bay pela API JSON do apibay; catálogo internacional.",
     },
+    "ENABLE_TORZNAB": {
+        "emoji": "&#x1F50C;",
+        "description": "Torznab/Newznab genérico: endpoints de TORZNAB_URLS (Prowlarr, Jackett ou indexador compatível).",
+    },
 }
 
 STABILITY_LABELS: dict[str, str] = {
@@ -120,6 +124,7 @@ SOURCE_TYPE_BY_FLAG = {
     "ENABLE_RUTRACKER": "HTML / fórum",
     "ENABLE_EZTV": "API JSON",
     "ENABLE_TPB": "API JSON",
+    "ENABLE_TORZNAB": "Torznab / XML",
 }
 
 # Fontes instaveis ficam disponiveis para escolha, mas nao consomem recursos
@@ -141,6 +146,8 @@ OPTIONAL_SOURCE_FLAGS = frozenset(
         # Conectores novos por API JSON: opt-in.
         "ENABLE_EZTV",
         "ENABLE_TPB",
+        # Torznab genérico (endpoints do administrador): opt-in.
+        "ENABLE_TORZNAB",
     }
 )
 

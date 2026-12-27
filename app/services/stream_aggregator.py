@@ -34,6 +34,7 @@ from app.scrapers.torrent_1337x import Torrent1337xScraper
 from app.scrapers.torrent_galaxy import TorrentGalaxyScraper
 from app.scrapers.torrentscsv import TorrentsCSVScraper
 from app.scrapers.torrentsdb import TorrentsDBScraper
+from app.scrapers.torznab import TorznabScraper
 from app.scrapers.youtube_video import YouTubeVideoProvider
 from app.scrapers.yts import YTSScraper
 from app.services.cache import CacheWriteError, cache
@@ -57,6 +58,8 @@ from app.services.mega import MegaError, mega_library, parse_folder_link
 from app.services.mega_playback import make_play_token as make_mega_token
 from app.services.metadata import MetadataClient
 from app.services.panel import IDS, Preferences, accepts_link, display, rank_torrents
+from app.services.public_addons import MAX_PUBLIC_ADDONS
+from app.services.public_addons import enabled_urls as public_addon_urls
 from app.services.public_drive import matches as public_drive_matches
 from app.services.user_addons import AddonError, user_addons
 
@@ -142,6 +145,8 @@ SCRAPER_REGISTRY: list[tuple[str, type[BaseScraper]]] = [
     # Conectores por API JSON (opt-in): séries pelo IMDb e catálogo geral.
     ("ENABLE_EZTV",           EZTVScraper),
     ("ENABLE_TPB",            ApibayScraper),
+    # Torznab/Newznab genérico com endpoints configurados pelo administrador.
+    ("ENABLE_TORZNAB",        TorznabScraper),
 ]
 
 # Fontes que entregam vídeo direto (sem torrent). Têm registry próprio porque
@@ -170,6 +175,7 @@ SOURCE_ID_BY_FLAG: dict[str, str] = {
     "ENABLE_BETOR": "betor",
     "ENABLE_EZTV": "eztv",
     "ENABLE_TPB": "tpb",
+    "ENABLE_TORZNAB": "torznab",
     "ENABLE_ARCHIVE_VIDEO": "archivevideo",
     "ENABLE_COMMONS_VIDEO": "commonsvideo",
     "ENABLE_YOUTUBE": "youtube",
@@ -945,15 +951,19 @@ class StreamAggregator:
         # configuração tem uma conexão ou um link. Também roda em paralelo e
         # também é cancelada em caso de erro.
         drive_task: asyncio.Task[list[StreamResult]] | None = None
+        # Addons do usuário só com ENABLE_USER_ADDONS; os públicos curados só
+        # com ENABLE_PUBLIC_ADDONS (enabled_urls já devolve vazio se desligado).
+        addons_ativos = tuple(addon_urls) if settings.ENABLE_USER_ADDONS else ()
+        addons_ativos += public_addon_urls()
         if (
             drive_connection_id
             or (mega_links and settings.ENABLE_MEGA)
-            or (addon_urls and settings.ENABLE_USER_ADDONS)
+            or addons_ativos
         ):
             drive_task = asyncio.create_task(
                 self._personal_streams(
                     drive_connection_id, mega_links, imdb_id, type, season, episode,
-                    req_id, t_start, request_base_url, addon_urls,
+                    req_id, t_start, request_base_url, addons_ativos,
                 )
             )
         try:
@@ -1290,13 +1300,20 @@ class StreamAggregator:
             mega_links and settings.ENABLE_MEGA and request_base_url
         )
         addon_task: asyncio.Task[list[StreamResult]] | None = None
-        if addon_urls and settings.ENABLE_USER_ADDONS:
+        if addon_urls:
             stremio_id = imdb_id
             if type == "series" and season is not None and episode is not None:
                 stremio_id = f"{imdb_id}:{season}:{episode}"
             # Começa já: os addons não esperam a resolução do título.
             addon_task = asyncio.create_task(
-                self._addon_streams(addon_urls, type, imdb_id, stremio_id, req_id)
+                self._addon_streams(
+                    addon_urls,
+                    type,
+                    imdb_id,
+                    stremio_id,
+                    req_id,
+                    max_urls=MAX_ADDON_URLS + MAX_PUBLIC_ADDONS,
+                )
             )
         try:
             file_jobs = []
@@ -1351,7 +1368,13 @@ class StreamAggregator:
         }
 
     async def _addon_streams(
-        self, urls: tuple[str, ...], type: str, imdb_id: str, stremio_id: str, req_id: str
+        self,
+        urls: tuple[str, ...],
+        type: str,
+        imdb_id: str,
+        stremio_id: str,
+        req_id: str,
+        max_urls: int = MAX_ADDON_URLS,
     ) -> list[StreamResult]:
         async def one(raw: str) -> list[StreamResult]:
             try:
@@ -1366,7 +1389,7 @@ class StreamAggregator:
                 logger.warning(f"[{req_id}] [ADDON] erro inesperado: {exc.__class__.__name__}")
                 return []
 
-        groups = await asyncio.gather(*(one(url) for url in urls[:MAX_ADDON_URLS]))
+        groups = await asyncio.gather(*(one(url) for url in urls[:max_urls]))
         return [stream for group in groups for stream in group][:MAX_PERSONAL_ADDON_STREAMS]
 
     async def _drive_streams(

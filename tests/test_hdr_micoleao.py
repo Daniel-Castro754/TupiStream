@@ -71,7 +71,12 @@ class TestFiltroDeRelevancia:
         """Antes faltava quote() — espaço/acento ia cru pra URL."""
         scraper = scraper_cls()
 
-        with patch.object(scraper, "_get_with_fallback", AsyncMock(return_value=None)) as get_mock:
+        with (
+            patch.object(
+                scraper, "_get_with_fallback", AsyncMock(return_value=None)
+            ) as get_mock,
+            patch.object(scraper, "_links_do_feed", AsyncMock(return_value=[])),
+        ):
             await scraper.search("João & Maria", "tt0000000", "movie")
 
         urls_chamadas = get_mock.await_args.args[0]
@@ -82,7 +87,12 @@ class TestFiltroDeRelevancia:
     async def test_serie_tenta_query_com_episodio_primeiro(self, scraper_cls, dominio):
         scraper = scraper_cls()
 
-        with patch.object(scraper, "_get_with_fallback", AsyncMock(return_value=None)) as get_mock:
+        with (
+            patch.object(
+                scraper, "_get_with_fallback", AsyncMock(return_value=None)
+            ) as get_mock,
+            patch.object(scraper, "_links_do_feed", AsyncMock(return_value=[])),
+        ):
             await scraper.search("Breaking Bad", "tt0903747", "series", season=1, episode=5)
 
         primeira_chamada_urls = get_mock.await_args_list[0].args[0]
@@ -96,7 +106,10 @@ class TestFiltroDeRelevancia:
         response.url = f"{dominio}/?s=Nada"
         response.text = "<html><body>sem posts aqui</body></html>"
 
-        with patch.object(scraper, "_get_with_fallback", AsyncMock(return_value=response)):
+        with (
+            patch.object(scraper, "_get_with_fallback", AsyncMock(return_value=response)),
+            patch.object(scraper, "_links_do_feed", AsyncMock(return_value=[])),
+        ):
             resultados = await scraper.search("Nada", "tt0000000", "movie")
 
         assert resultados == []

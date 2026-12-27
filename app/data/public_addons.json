@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "addons": [
+    {
+      "id": "mediafusion",
+      "name": "MediaFusion | ElfHosted",
+      "url": "https://mediafusion.elfhosted.com/manifest.json",
+      "approved": true,
+      "types": ["movie", "series"],
+      "notes": "Addon público com recurso stream (configuração padrão)."
+    },
+    {
+      "id": "comet",
+      "name": "Comet | ElfHosted",
+      "url": "https://comet.elfhosted.com/manifest.json",
+      "approved": false,
+      "types": ["movie", "series"],
+      "notes": "Aguardando validação do Source Watch (stream respondeu 403 na verificação manual)."
+    }
+  ]
+}
