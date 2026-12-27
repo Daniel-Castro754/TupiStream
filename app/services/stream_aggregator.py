@@ -14,6 +14,7 @@ from app.models.config import settings
 from app.models.direct import DirectResult
 from app.models.torrent import StreamResult, TorrentResult
 from app.scrapers.apache_torrent import ApacheTorrentScraper
+from app.scrapers.apibay import ApibayScraper
 from app.scrapers.archive_org import ArchiveOrgScraper
 from app.scrapers.archive_video import ArchiveVideoProvider
 from app.scrapers.base import BaseScraper, set_req_id
@@ -22,6 +23,7 @@ from app.scrapers.brazuca_addon import BrazucaAddonScraper
 from app.scrapers.comando_filmes import ComandoFilmesScraper
 from app.scrapers.commons_video import CommonsVideoProvider
 from app.scrapers.direct_base import DirectProvider, parse_year
+from app.scrapers.eztv import EZTVScraper
 from app.scrapers.hdr_torrent import HDRTorrentScraper
 from app.scrapers.index_br import IndexBrScraper
 from app.scrapers.micoleao import MicoLeaoScraper
@@ -137,6 +139,9 @@ SCRAPER_REGISTRY: list[tuple[str, type[BaseScraper]]] = [
     ("ENABLE_TORRENTSCSV",   TorrentsCSVScraper),
     ("ENABLE_TORRENTSDB",    TorrentsDBScraper),
     ("ENABLE_BETOR",          BeTorScraper),
+    # Conectores por API JSON (opt-in): séries pelo IMDb e catálogo geral.
+    ("ENABLE_EZTV",           EZTVScraper),
+    ("ENABLE_TPB",            ApibayScraper),
 ]
 
 # Fontes que entregam vídeo direto (sem torrent). Têm registry próprio porque
@@ -163,6 +168,8 @@ SOURCE_ID_BY_FLAG: dict[str, str] = {
     "ENABLE_TORRENTSCSV": "torrentscsv",
     "ENABLE_TORRENTSDB": "torrentsdb",
     "ENABLE_BETOR": "betor",
+    "ENABLE_EZTV": "eztv",
+    "ENABLE_TPB": "tpb",
     "ENABLE_ARCHIVE_VIDEO": "archivevideo",
     "ENABLE_COMMONS_VIDEO": "commonsvideo",
     "ENABLE_YOUTUBE": "youtube",
@@ -1030,7 +1037,15 @@ class StreamAggregator:
         meta = {}
         if preferences:
             available = TORRENT_SOURCE_IDS if selected_sources is None else selected_sources
-            primary = preferences.sources(0) & available
+            # Fontes novas fora da lista fixa do painel (ex.: eztv, tpb) não
+            # têm coluna no perfil; quando habilitadas, entram como primárias.
+            habilitadas = {
+                SOURCE_ID_BY_CLASS[s.__class__]
+                for s in self.scrapers
+                if s.__class__ in SOURCE_ID_BY_CLASS
+            }
+            extras = (available & habilitadas) - frozenset(IDS)
+            primary = (preferences.sources(0) & available) | extras
             reserve = preferences.sources(1) & available
             candidates = await catalog(primary)
             favorite = next((scraper.name for flag, scraper in SCRAPER_REGISTRY

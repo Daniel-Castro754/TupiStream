@@ -72,6 +72,8 @@ O importador aceita até 64 KB, com até 8.192 caracteres em cada campo. O servi
 | TorrentGalaxy, 1337x e RuTracker | HTML | Fontes opcionais, com disponibilidade variável |
 | 📑 Torrents-CSV | API JSON | Piloto (`ENABLE_TORRENTSCSV`, desligada por padrão): busca por título, sem confirmação por IMDb; contagens de seeders com mais de 30 dias viram "desconhecido" |
 | 🗃️ TorrentsDB | Addon Stremio | Piloto (`ENABLE_TORRENTSDB`, desligada por padrão): filmes e episódios por IMDb, catálogo internacional, poucas opções PT-BR |
+| 📺 EZTV | API JSON | Piloto (`ENABLE_EZTV`, desligada por padrão): séries pelo ID IMDb numérico, com mirrors oficiais (`eztv.wf`, `eztv.tf`, `eztv.yt`), filtradas por temporada e episódio |
+| ☠️ The Pirate Bay | API JSON (apibay) | Piloto (`ENABLE_TPB`, desligada por padrão): catálogo internacional; filtra por relevância do título, IMDb quando presente e episódio nas séries |
 
 ### Vídeo direto (sem torrent)
 
@@ -207,6 +209,8 @@ Após atualizar as dependências com `python -m pip install -r requirements.txt`
 ENABLE_TORRENTSCSV=true
 ENABLE_TORRENTSDB=true
 ENABLE_BETOR=true
+ENABLE_EZTV=true
+ENABLE_TPB=true
 RANK_BY_AVAILABILITY=true
 ```
 
@@ -214,6 +218,18 @@ RANK_BY_AVAILABILITY=true
 - Se houver menos de três opções PT-BR com cinco ou mais seeders recentes ou estimados, o servidor consulta em paralelo as fontes complementares selecionadas durante até 2,5 segundos, dentro do prazo total. O Torrents-CSV busca filmes por título e ano e séries por episódio. O TorrentsDB consulta por IMDb e prioriza as opções brasileiras antes de limitar os resultados.
 - No P2P, dentro do idioma escolhido, a ordem favorece cinco ou mais seeders, depois um a quatro e depois opções sem informação atual. Zeros informados ficam no fim. A contagem é um indício de disponibilidade. “Estim.” indica que a medição recente não foi comprovada. “Histórico” sinaliza dados com mais de 24 horas. As contagens de fontes diferentes não são somadas.
 - Para voltar à ordem anterior, defina `RANK_BY_AVAILABILITY=false`. As três fontes são independentes e vêm desativadas no servidor por padrão.
+- O EZTV e o The Pirate Bay (apibay) também são opt-in e vêm desligados por padrão; funcionam por API JSON, sem raspar HTML. O EZTV só consulta séries (pelo número do IMDb, fase `1` no lugar de `tt`). O apibay usa a categoria de vídeo e aplica os mesmos filtros de relevância das demais fontes. Em instalações com o painel V2 local, essas fontes novas entram como primárias assim que o administrador as habilita.
+
+## Source Watch e polidez com as fontes
+
+Toda segunda-feira (e sob demanda) o workflow [Source Watch](.github/workflows/source-watch.yml) roda `python -m app.tools.source_audit` contra cada fonte habilitada usando uma amostra pequena de filme e de série. O relatório JSON vira artefato, resumo no job summary e, quando alguma fonte falha (timeout/erro), uma issue aberta ou atualizada com a etiqueta `source-watch`. Para rodar localmente:
+
+```bash
+python -m app.tools.source_audit --source eztv --source tpb --json reports/source-audit.json
+python -m app.tools.source_watch --report reports/source-audit.json
+```
+
+No `BaseScraper`, todas as fontes agora respeitam um intervalo mínimo entre requisições à mesma origem (`SCRAPER_HOST_MIN_INTERVAL_SECONDS`, padrão `0.15`; `0` desliga) e serializam pedidos simultâneos ao mesmo host. Fontes que declaram `RESPECT_ROBOTS = True` (os conectores novos) consultam o `robots.txt` da origem com cache de uma hora e liberam quando ele não existe ou não pode ser lido. `_get_bytes_limited(..., cache_ttl=...)` guarda corpo e validadores (`ETag`/`Last-Modified`) e revalida com `If-None-Match`/`If-Modified-Since`, reaproveitando o corpo em um `304`; o manifesto do BeTor já usa esse cache curto.
 
 ## Vídeos públicos do Google Drive
 
@@ -380,6 +396,9 @@ docker run -p 8000:8000 -v $(pwd)/data:/app/data tupistream
 | `PORT` | `8000` | Porta HTTP |
 | `BASE_URL` | `http://localhost:8000` | URL pública canônica dos links gerados; no valor padrão, deriva da requisição |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | IPs/rede do proxy cujos `X-Forwarded-*` são confiáveis (`*` confia em todos) |
+| `SCRAPER_HOST_MIN_INTERVAL_SECONDS` | `0.15` | Intervalo mínimo entre requisições do mesmo scraper à mesma origem (`0` desliga) |
+| `ENABLE_EZTV` | `false` | Piloto: séries pela API JSON do EZTV (busca pelo número do IMDb) |
+| `ENABLE_TPB` | `false` | Piloto: The Pirate Bay pela API JSON do apibay |
 | `LOG_LEVEL` | `info` | Nível de log |
 | `CACHE_TTL` | `3600` | Tempo de cache em segundos |
 | `CACHE_DB_PATH` | `data/cache.db` | Banco SQLite de cache |

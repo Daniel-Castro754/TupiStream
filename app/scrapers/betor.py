@@ -170,7 +170,10 @@ class BeTorScraper(BaseScraper):
             self.catalog_status.update(generation=current[0], total=current[2])
             if time.time() - current[1] < INTERVAL:
                 return max(1, INTERVAL - (time.time() - current[1]))
-        raw = await self._get_bytes_limited(self.base_url + "/download-items/", 16384)
+        # Manifesto muda pouco: 60s de cache e revalidação condicional (ETag).
+        raw = await self._get_bytes_limited(
+            self.base_url + "/download-items/", 16384, cache_ttl=60.0
+        )
         if raw is None:
             raise ValueError("manifesto indisponível")
         info = json.loads(raw)

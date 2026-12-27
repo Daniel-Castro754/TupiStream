@@ -203,8 +203,11 @@ class TestConfigureSourcePicker:
         assert "Streaming P2P" in html
 
     def test_renderiza_toggle_para_todas_as_fontes(self):
+        from app.routes.configure import _get_scraper_entries
+
+        ativos, inativos = _get_scraper_entries()
         html = _build_config_html()
-        assert html.count('class="source-toggle"') == 18
+        assert html.count('class="source-toggle"') == len(ativos) + len(inativos)
         for source_id in (
             "apache",
             "comando",
@@ -218,6 +221,8 @@ class TestConfigureSourcePicker:
             "torrentgalaxy",
             "1337x",
             "rutracker",
+            "eztv",
+            "tpb",
         ):
             assert f'data-source-id="{source_id}"' in html
 
