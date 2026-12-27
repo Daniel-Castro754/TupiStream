@@ -29,7 +29,7 @@ No computador que executa o servidor, defina `ENABLE_LOCAL_PANEL=true` no `.env`
 
 1. Selecione um perfil, escolha as resoluções permitidas e indique a preferida. Para exibir apenas dublagens identificadas em português brasileiro, escolha o filtro estrito. Uma indicação genérica de áudio dual ou de dublagem pode ser insuficiente.
 2. Ordene as prioridades de áudio, qualidade, seeders, tamanho e fonte. As fontes de reserva entram quando há poucos resultados válidos e ainda há tempo de busca. O perfil respeita as fontes habilitadas no servidor e no link de instalação.
-3. Selecione PC, TV ou ambos, clique em **Salvar perfil** e atualize a lista de opções no aplicativo. Os perfis ficam em `playback-profiles.json` ao lado do arquivo definido em `CACHE_DB_PATH`.
+3. Selecione PC, TV ou ambos, clique em **Salvar perfil** e atualize a lista de opções no aplicativo. Os perfis ficam em `playback-profiles.json` ao lado do arquivo definido em `CACHE_DB_PATH`. Se esse arquivo estiver corrompido ou ilegível, o servidor o move para `playback-profiles.json.corrupt` e volta ao estado vazio, sem derrubar as buscas; a leitura fica em cache por data de modificação e tamanho.
 
 Para usar o Nuvio na LG, configure um servidor acessível na rede doméstica e use `http://IP-DO-PC:8001/manifest.json` no addon da TV. Na TV, `127.0.0.1` aponta para a própria TV. O parâmetro `PANEL_TV_PORT` seleciona o perfil para as requisições que chegam nessa porta. A configuração do painel por si só não cria uma interface de rede. Todos os clientes nessa porta compartilham o perfil da TV.
 
@@ -378,6 +378,8 @@ docker run -p 8000:8000 -v $(pwd)/data:/app/data tupistream
 | `ALLOWED_HOSTS` | vazio | Hosts extras aceitos além de loopback, IPs, `BASE_URL` e `*.dominio` |
 | `CONFIG_CREATE_LIMIT` | `30` | Máximo de configurações criadas por IP na janela (`0` desliga) |
 | `CONFIG_CREATE_WINDOW_SECONDS` | `60` | Janela do limite de configurações em segundos |
+
+Variáveis desconhecidas no `.env` são ignoradas, para que uma opção experimental ou removida não impeça o servidor de iniciar.
 
 ## 🧠 Arquitetura
 

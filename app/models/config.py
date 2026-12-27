@@ -162,7 +162,9 @@ class Settings(BaseSettings):
     ENABLE_1337X: bool = True
     ENABLE_RUTRACKER: bool = True
 
-    model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
+    # "ignore": variável desconhecida no .env não derruba o boot. O padrão do
+    # pydantic-settings para entradas do arquivo .env é "forbid".
+    model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}
 
 
 # Instância global de configurações
