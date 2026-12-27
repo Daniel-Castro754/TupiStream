@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from app.audio import DEFAULT_AUDIO, AudioPreference
 from app.http_security import require_same_origin
 from app.models.config import settings
+from app.public_url import public_base_url
 from app.routes.stream import (
     ContentType,
     StreamIdPath,
@@ -161,7 +162,7 @@ async def create_configuration(
         addon_urls=addon_urls,
     )
     proteger_resposta_com_token(response)
-    base_url = str(request.base_url).rstrip("/")
+    base_url = public_base_url(request)
     return CreateConfigurationResponse(
         config_id=config_id,
         manifest_url=f"{base_url}/config/{config_id}/manifest.json",

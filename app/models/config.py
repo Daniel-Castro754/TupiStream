@@ -1,5 +1,7 @@
 from pydantic_settings import BaseSettings
 
+DEFAULT_BASE_URL = "http://localhost:8000"
+
 
 class Settings(BaseSettings):
     """Configurações do addon carregadas do .env"""
@@ -9,7 +11,12 @@ class Settings(BaseSettings):
     PANEL_TV_PORT: int = 8001
     HOST: str = "0.0.0.0"
     PORT: int = 8000
-    BASE_URL: str = "http://localhost:8000"
+    # URL pública canônica usada nos links gerados (manifest e play). Mantida
+    # no valor padrão, os links derivam do Host/esquema da requisição.
+    BASE_URL: str = DEFAULT_BASE_URL
+    # IPs/rede do proxy reverso cujos cabeçalhos X-Forwarded-* são confiáveis
+    # (mesmo formato do uvicorn: "127.0.0.1", "10.0.0.0/8" ou "*").
+    FORWARDED_ALLOW_IPS: str = "127.0.0.1"
     LOG_LEVEL: str = "info"
 
     # ── Proteção HTTP ──

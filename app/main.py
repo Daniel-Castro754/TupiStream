@@ -209,5 +209,9 @@ if __name__ == "__main__":
         host=settings.HOST,
         port=settings.PORT,
         log_level=settings.LOG_LEVEL.lower(),  # uvicorn so aceita minusculo
+        # Confia em X-Forwarded-* somente de proxies declarados em
+        # FORWARDED_ALLOW_IPS (padrão do uvicorn: 127.0.0.1).
+        proxy_headers=True,
+        forwarded_allow_ips=settings.FORWARDED_ALLOW_IPS,
         reload=True,
     )

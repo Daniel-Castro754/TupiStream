@@ -280,6 +280,12 @@ apenas a página `/configure`.
 
 Caso seu token tenha sido exposto, gere um novo token diretamente no Real-Debrid.
 
+### URL pública e proxy reverso
+
+Os links gerados pelo servidor (`/config/{id}/manifest.json`, `/play/{id}`, `/drive/play/{token}`, `/mega/play/{token}`) usam `BASE_URL` como endereço canônico quando ela está definida com algo diferente de `http://localhost:8000`. Sem `BASE_URL` configurada, os links continuam derivando do `Host` e do esquema da requisição, o que mantém o uso local, o IP da TV na rede doméstica e os testes funcionando.
+
+Em deploy atrás de proxy TLS (Railway, Render, nginx), defina `BASE_URL` com a URL pública (`https://...`). Se preferir que o servidor derive os links dos cabeçalhos encaminhados, ajuste `FORWARDED_ALLOW_IPS` para o IP/rede do proxy (o padrão `127.0.0.1` só confia em um proxy local; `*` confia em qualquer origem e só é aceitável quando a rede não permite outro caminho). O `Dockerfile` já repassa `FORWARDED_ALLOW_IPS` ao uvicorn com `--proxy-headers`.
+
 ### Filtro de Host, CORS e limite de criação
 
 O servidor agora aplica três proteções pensadas para instalações locais e públicas:
@@ -362,7 +368,8 @@ docker run -p 8000:8000 -v $(pwd)/data:/app/data tupistream
 | Variável | Padrão | Descrição |
 |---|---|---|
 | `PORT` | `8000` | Porta HTTP |
-| `BASE_URL` | `http://localhost:8000` | URL pública do addon |
+| `BASE_URL` | `http://localhost:8000` | URL pública canônica dos links gerados; no valor padrão, deriva da requisição |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | IPs/rede do proxy cujos `X-Forwarded-*` são confiáveis (`*` confia em todos) |
 | `LOG_LEVEL` | `info` | Nível de log |
 | `CACHE_TTL` | `3600` | Tempo de cache em segundos |
 | `CACHE_DB_PATH` | `data/cache.db` | Banco SQLite de cache |
