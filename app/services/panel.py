@@ -7,12 +7,12 @@ from tempfile import NamedTemporaryFile
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from app.audio import release_audio
+from app.audio import LANGUAGE_NAMES, release_audio
 from app.media_tags import release_quality, release_tags
 from app.models.config import settings
 from app.models.torrent import TorrentResult
-from app.services.formatter import Formatter
-from app.services.labeler import quality_label
+from app.services.formatter import Display
+from app.services.labeler import audio_tag, quality_label
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +85,7 @@ class Preferences(BaseModel):
     showFile: bool = False
     preferHD: bool = False
     dedup: bool = True
-    formatter: Formatter | None = None
+    formatter: Display | None = None
     custom: bool = False
 
     @model_validator(mode="after")
@@ -299,6 +299,12 @@ def rank_torrents(p, items, favorite):
     return sorted(filtered, key=rank)
 
 
+def seeders_label(t):
+    if t.seeders is None:
+        return ""
+    return f"{t.seeders} seeders" + ("", " est.", " históricos")[t.seed_age_class()]
+
+
 def fields_for(t: TorrentResult, meta, kind, season, episode):
     tags = technical(t)
     episode_text = (
@@ -340,6 +346,15 @@ def fields_for(t: TorrentResult, meta, kind, season, episode):
             t.title,
             re.I,
         ),
+        # Textos prontos, iguais aos dos controles manuais.
+        "resolutionLabel": quality,
+        "audioLabel": audio_tag(t),
+        "seedersLabel": seeders_label(t),
+        "technical": tags,
+        "languageNames": [
+            "Português" if lang == "pt" else LANGUAGE_NAMES.get(lang, lang.upper())
+            for lang in langs
+        ],
         "subbed": bool(re.search(r"\b(?:legendad[oa]|subbed)\b", t.title, re.I)),
     }
     return {"addon.name": "Tupi Stream", **{"stream." + k: v for k, v in data.items()}}
@@ -349,13 +364,7 @@ def display(p, t, meta, kind, season, episode):
     fields = fields_for(t, meta, kind, season, episode)
     if p.custom:
         return p.formatter.format(fields)
-    languages = "/".join(x.upper() for x in t.audio_languages[:3])
-    audio = (
-        " ".join(
-            filter(None, ["Dublado" if t.dubbed else "", "Dual" if t.dual_audio else "", languages])
-        )
-        or "Áudio não informado"
-    )
+    audio = audio_tag(t) or "Áudio não informado"
 
     def line(*parts):
         return " · ".join(filter(None, parts))
@@ -366,9 +375,7 @@ def display(p, t, meta, kind, season, episode):
         quality_label(t),
         "RD" if kind == "debrid" else "",
     )
-    count = ""
-    if p.showSeeds and t.seeders is not None:
-        count = f"{t.seeders} seeders" + ("", " est.", " históricos")[t.seed_age_class()]
+    count = seeders_label(t) if p.showSeeds else ""
     title = meta.get("title") or t.title
     episode_text = "".join(fields["stream.seasonEpisode"])
     if not episode_text and meta.get("year"):

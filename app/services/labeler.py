@@ -27,7 +27,7 @@ def quality_label(torrent: TorrentResult) -> str | None:
     return None
 
 
-def _audio_tag(torrent: TorrentResult) -> str:
+def audio_tag(torrent: TorrentResult) -> str:
     languages = "/".join(code.upper() for code in torrent.audio_languages[:3])
     labels = []
     if torrent.dubbed:
@@ -40,7 +40,7 @@ def _audio_tag(torrent: TorrentResult) -> str:
 
 
 def build_stream_name(torrent: TorrentResult, has_play_url: bool, p2p: bool = False) -> str:
-    parts = [ADDON_LABEL, _audio_tag(torrent), quality_label(torrent) or ""]
+    parts = [ADDON_LABEL, audio_tag(torrent), quality_label(torrent) or ""]
     if has_play_url:
         parts.append("RD")
     elif p2p:

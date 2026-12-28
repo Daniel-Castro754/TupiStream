@@ -1,5 +1,6 @@
 """Management is opt-in, local to the PC and never exposed by the TV listener."""
 
+import json
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -9,11 +10,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.models.config import settings
 from app.routes.configure import _get_scraper_entries
 from app.services import source_manifest
-from app.services.formatter import Formatter
+from app.services.formatter import Display
 from app.services.panel import IDS, PanelState
 
 router = APIRouter()
 STATIC = Path(__file__).resolve().parents[1] / "panel"
+EXAMPLE = STATIC.with_name("data") / "display-example.json"
 LOOPBACK = {"127.0.0.1", "::1"}
 
 
@@ -53,6 +55,17 @@ def check(request):
         raise HTTPException(403)
 
 
+def where(loc):
+    """Caminho do erro legível: ``lines, 1`` vira ``linha 2``."""
+    parts = []
+    for item in loc:
+        if isinstance(item, int) and parts and parts[-1] == "lines":
+            parts[-1] = f"linha {item + 1}"
+        elif item not in ("design", "modelo"):
+            parts.append(str(item))
+    return ".".join(parts)
+
+
 async def read(request, model):
     check(request)
     body = bytearray()
@@ -66,7 +79,10 @@ async def read(request, model):
         error = exc.errors(include_input=False, include_url=False)[0]
         raise HTTPException(
             422,
-            "Confira o formato de " + ".".join(map(str, error["loc"])) + ". " + error["msg"][:140],
+            "Confira o formato de "
+            + where(error["loc"])
+            + ". "
+            + error["msg"].removeprefix("Value error, ")[:140],
         ) from None
 
 
@@ -89,7 +105,11 @@ async def state(request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
     active, inactive = _get_scraper_entries()
     catalog = {s["id"]: s for s in active + inactive}
-    return {"state": PanelState.load(), "sources": [catalog[k] for k in IDS]}
+    return {
+        "state": PanelState.load(),
+        "sources": [catalog[k] for k in IDS],
+        "display_example": json.loads(EXAMPLE.read_text(encoding="utf-8")),
+    }
 
 
 @router.post("/panel/state")
@@ -100,7 +120,7 @@ async def save(request: Request):
 
 
 class Sample(BaseModel):
-    formatter: Formatter
+    formatter: Display
     rows: list[dict] = Field(max_length=40)
 
 

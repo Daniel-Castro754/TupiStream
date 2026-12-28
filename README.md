@@ -33,18 +33,50 @@ No computador que executa o servidor, defina `ENABLE_LOCAL_PANEL=true` no `.env`
 
 Para usar o Nuvio na LG, configure um servidor acessível na rede doméstica e use `http://IP-DO-PC:8001/manifest.json` no addon da TV. Na TV, `127.0.0.1` aponta para a própria TV. O parâmetro `PANEL_TV_PORT` seleciona o perfil para as requisições que chegam nessa porta. A configuração do painel por si só não cria uma interface de rede. Todos os clientes nessa porta compartilham o perfil da TV.
 
-### Modelos de exibição
+### Design dos cartões
 
-Em **Exibição**, use **Importar JSON** para conferir a prévia antes de salvar. **Exportar JSON** baixa o modelo em `formatter.json`. Para levar filtros e prioridades junto, exporte o perfil completo. Exemplo de modelo compatível
+Em **Exibição**, monte o título e as linhas de cada opção e acompanhe o resultado na prévia. O Tupi Stream envia texto e emojis. Abas, cores, fonte e formato dos cartões são definidos pelo Stremio ou pelo Nuvio.
+
+| Botão | O que faz |
+|---|---|
+| **Carregar exemplo** | Abre um design pronto no editor |
+| **Baixar exemplo** | Salva o mesmo exemplo em JSON, também disponível em [display-example.json](app/data/display-example.json) |
+| **Importar JSON** | Valida o arquivo e mostra a prévia. A mudança só vale após **Salvar perfil** |
+| **Exportar JSON** | Baixa o design que está na tela, mesmo sem salvar. Com os controles manuais, gera um design equivalente |
+| **Editar como design** | Converte os controles manuais em linhas editáveis |
+
+Exemplo de design
 
 ```json
 {
-  "name": "{addon.name} · {stream.resolution}",
-  "description": "{stream.title} {stream.seasonEpisode::join(' ')}\n{stream.languages::join('/')} · {stream.indexer}"
+  "version": 1,
+  "name": "{addon.name} {stream.resolutionLabel} {stream.hdr::join(' ')}",
+  "lines": [
+    { "icon": "🎬", "text": "{stream.title}" },
+    { "icon": "🌎", "text": "{stream.languageNames::join(' / ')}" },
+    { "icon": "💾", "text": "{stream.size} · {stream.seedersLabel}" },
+    { "icon": "🔥", "text": "Muitos seeders", "when": "stream.seeders::>50" }
+  ]
 }
 ```
 
-O importador aceita até 64 KB, com até 8.192 caracteres em cada campo. O servidor valida as variáveis e um subconjunto de expressões declarativas, incluindo condições, `join`, `replace`, `truncate`, `title` e `time`. Expressões desconhecidas geram erro. Metadados ausentes podem deixar campos vazios. Os modelos personalizam as opções de torrent e Real-Debrid. Links diretos preservam as instruções de acesso da fonte. Os filtros usam os metadados originais, mesmo quando o texto do modelo muda.
+- `name` é o título do cartão, com até 1.024 caracteres.
+- `lines` aceita até 12 linhas. Cada uma tem `text`, com até 1.024 caracteres, e pode ter `icon` e `when`.
+- `when` é uma condição sem chaves. A linha aparece quando ela for verdadeira.
+- Uma linha sem dados some junto com o ícone. Separadores `·`, `•` e `|` que sobrarem são removidos.
+
+| Informação | Variável |
+|---|---|
+| Título, ano e episódio | `{stream.title}`, `{stream.year}`, `{stream.seasonEpisode::join(' ')}` |
+| Resolução e HDR | `{stream.resolutionLabel}`, `{stream.hdr::join(' ')}` |
+| Idiomas e resumo do áudio | `{stream.languageNames::join(' / ')}`, `{stream.audioLabel}` |
+| Tamanho, seeders e fonte | `{stream.size}`, `{stream.seedersLabel}`, `{stream.indexer}` |
+| Dados técnicos e arquivo | `{stream.technical::join(' · ')}`, `{stream.filename}` |
+| Texto condicional | `{stream.dubbed::istrue["Dublado"\|\|"Original"]}` |
+
+O formato anterior, com `name` e `description`, continua aceito com até 8.192 caracteres por campo e pode ser convertido em linhas no painel. O arquivo pode ter até 64 KB. O servidor valida as variáveis e um subconjunto de expressões declarativas, incluindo condições, `join`, `replace`, `truncate`, `title` e `time`. Expressões desconhecidas, HTML e CSS não são interpretados.
+
+O design vale para as opções de torrent e debrid. Links diretos preservam as instruções de acesso da fonte. Os filtros usam os metadados originais, mesmo quando o texto muda. Para levar filtros e prioridades junto, exporte o perfil completo em **Gerenciar perfis**.
 
 ## ✨ Destaques
 

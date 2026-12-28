@@ -176,7 +176,7 @@ function validate(o) {
       (k !== "maxSize" && !Number.isInteger(s[k]))
     )
       throw Error();
-  if (s.formatter !== null) validateFormat(s.formatter);
+  if (s.formatter !== null) s.formatter = validateFormat(s.formatter);
   if (s.custom && !s.formatter) throw Error();
   return s;
 }
@@ -187,6 +187,7 @@ let profile = "TV da sala",
   movie = false,
   config,
   registry = [],
+  example = null,
   active = { pc: "", tv: "" },
   pending = false;
 async function api(path, data) {
@@ -209,6 +210,7 @@ async function api(path, data) {
 async function start() {
   const response = await api("state");
   registry = response.sources;
+  example = validateFormat(response.display_example);
   sources.splice(0, sources.length, ...registry.map((x) => x.name));
   const { pc, tv, profiles: saved } = response.state;
   active = { pc, tv };
@@ -550,23 +552,25 @@ function render(focus) {
   if (page === "format") {
     body =
       section(
-        "Formato personalizado",
-        '<p>Importe um arquivo com os campos name e description. O modelo altera apenas o texto das opções.</p><div class="linkrow"><button class="outline" id="loadFormat">' +
+        "Design dos cartões",
+        '<p>Monte o título e as linhas de cada opção, ou importe um design em JSON. Cores, abas e formato dos cartões são do aplicativo.</p><div class="linkrow"><button class="outline" id="loadFormat">' +
           ic("import") +
           'Importar JSON</button><button class="outline" id="exportFormat">' +
           ic("export") +
-          'Exportar JSON</button></div><p id="formatHelp" role="status"></p>' +
+          'Exportar JSON</button><button class="outline" id="useExample">' +
+          ic("format") +
+          'Carregar exemplo</button><button class="outline" id="saveExample">' +
+          ic("file") +
+          'Baixar exemplo</button></div><p id="formatHelp" role="status"></p>' +
           (config.formatter
             ? toggle(
                 "custom",
-                "Usar modelo importado",
-                "Desative para usar os controles manuais. O texto do arquivo pode classificar áudio dual como dublado.",
-              ) +
-              '<details><summary>Ver modelo</summary><pre id="modelPreview">' +
-              esc(JSON.stringify(config.formatter, null, 2)) +
-              "</pre></details>"
-            : "<small>Exporta as escolhas manuais como modelo editável.</small>"),
+                "Usar design personalizado",
+                "Desative para voltar aos controles manuais. O design continua guardado no perfil.",
+              )
+            : ""),
       ) +
+      (config.custom ? designEditor() : "") +
       (config.custom
         ? ""
         : "<p>Personalize as linhas enviadas ao aplicativo. Compare os dois formatos na prévia.</p>" +
@@ -595,7 +599,7 @@ function render(focus) {
                 "Útil para investigar resultados incorretos.",
               ),
           ) +
-          '<div class="linkrow"><button class="outline" data-format="few">Compacto</button><button class="outline" data-format="all">Detalhado</button></div>');
+          '<div class="linkrow"><button class="outline" data-format="few">Compacto</button><button class="outline" data-format="all">Detalhado</button><button class="outline" id="fromManual">Editar como design</button></div>');
   }
   $("editor").innerHTML = '<h1 tabindex="-1">' + pages[page] + "</h1>" + body;
   if (focus) $("editor").querySelector(focus)?.focus({ preventScroll: true });
@@ -962,7 +966,8 @@ function preview() {
       b.setAttribute("aria-pressed", String(b.dataset.client === client)),
     );
   $("results").className = client.toLowerCase();
-  $("results").innerHTML =
+  // Com design próprio, a lista anterior fica até a resposta, sem piscar.
+  if (!config.custom || !list.length) $("results").innerHTML =
     list.map(result).join("") ||
     '<div class="empty"><h2>Nenhuma opção compatível</h2><p>Veja quais regras eliminaram os resultados antes de alterar o perfil.</p><button class="outline" data-why>Revisar exclusões</button></div>';
   $("count").textContent =
@@ -1066,6 +1071,7 @@ async function save() {
       );
       return false;
     }
+    if (config.formatter) config.formatter = validateFormat(config.formatter);
     const updated = { ...profiles, [profile]: copy(config) };
     for (const key of ["pc", "tv"]) {
       if (dest === "both" || dest === key) next[key] = profile;
@@ -1138,7 +1144,7 @@ function renameForm(name, opts) {
 function guide() {
   modal(
     "Guia do painel",
-    "<p>Escolha um perfil, ajuste os filtros e selecione PC, TV ou ambos ao salvar. Atualize a lista de fontes no aplicativo.</p><h3>Exibição</h3><p>Importe um JSON de nome e descrição. As condições usam os dados da fonte. Campos sem dados como cache, legendas e classificações externas ficam vazios. A expressão de idioma do arquivo pode atribuir dublagem a uma faixa em português, sem mudar a filtragem real.</p><h3>Filtros</h3><p>As preferências se aplicam às fontes de torrent habilitadas no link instalado. Credenciais, integrações e instalação ficam na página clássica. Informações técnicas ausentes não são presumidas.</p><h3>Prévia</h3><p>Use as setas para trocar o exemplo e a contagem de opções ocultas para conferir regras. A lista é ilustrativa.</p>",
+    "<p>Escolha um perfil, ajuste os filtros e selecione PC, TV ou ambos ao salvar. Atualize a lista de fontes no aplicativo.</p><h3>Exibição</h3><p>Edite o título e as linhas dos cartões ou importe um design em JSON. <b>Carregar exemplo</b> mostra um design pronto para adaptar. As condições usam os dados da fonte. Campos sem dados como cache, legendas e classificações externas ficam vazios. A expressão de idioma do arquivo pode atribuir dublagem a uma faixa em português, sem mudar a filtragem real.</p><h3>Filtros</h3><p>As preferências se aplicam às fontes de torrent habilitadas no link instalado. Credenciais, integrações e instalação ficam na página clássica. Informações técnicas ausentes não são presumidas.</p><h3>Prévia</h3><p>Use as setas para trocar o exemplo e a contagem de opções ocultas para conferir regras. A lista é ilustrativa.</p>",
   );
 }
 function drawer(on) {
@@ -1185,6 +1191,29 @@ document.addEventListener("click", (e) => {
   }
   if (b.id === "exportFormat") {
     exportFormat();
+    return;
+  }
+  if (b.id === "useExample") {
+    replaceDesign(example, "Exemplo carregado. Salve o perfil para aplicar.");
+    return;
+  }
+  if (b.id === "saveExample") {
+    downloadJson("TupiStream-exemplo-design.json", example);
+    return;
+  }
+  if (b.id === "fromManual") {
+    replaceDesign(
+      manualDesign(config),
+      "Controles convertidos em design. Salve o perfil para aplicar.",
+    );
+    return;
+  }
+  if (b.id === "toLines") {
+    convertToLines();
+    return;
+  }
+  if (d.line) {
+    editLines(d.line, Number(d.i));
     return;
   }
   if (d.page) {
@@ -1334,6 +1363,11 @@ $("upload").onchange = async (e) => {
 $("editor").addEventListener("change", (e) => {
   const el = e.target,
     { key, multi, src } = el.dataset;
+  if (el.id === "insertBlock") {
+    insertBlock(el);
+    return;
+  }
+  if (el.dataset.design) return;
   if (multi) {
     const vals = Array.from(
       document.querySelectorAll('[data-multi="' + multi + '"]:checked'),
@@ -1375,53 +1409,335 @@ $("editor").addEventListener("change", (e) => {
 });
 
 let previewId = 0;
+// Trechos prontos do editor. Mantenha em JSON: tests/test_display_design.py valida cada um.
+const BLOCKS = [
+  ["Título", "{stream.title}"],
+  ["Ano", "{stream.year}"],
+  ["Temporada e episódio", "{stream.seasonEpisode::join(' ')}"],
+  ["Resolução", "{stream.resolutionLabel}"],
+  ["HDR", "{stream.hdr::join(' ')}"],
+  ["Idiomas", "{stream.languageNames::join(' / ')}"],
+  ["Bandeiras de idioma", "{stream.languageEmojis::join(' ')}"],
+  ["Resumo do áudio", "{stream.audioLabel}"],
+  ["Tamanho", "{stream.size}"],
+  ["Seeders", "{stream.seedersLabel}"],
+  ["Fonte", "{stream.indexer}"],
+  ["Dados técnicos", "{stream.technical::join(' · ')}"],
+  ["Nome do arquivo", "{stream.filename}"],
+  ["Nome do addon", "{addon.name}"]
+];
+const CONDITIONS = [
+  ["Só em 4K", "stream.resolutionLabel::=4K"],
+  ["Só com HDR", "stream.hdr::exists"],
+  ["Só dublado", "stream.dubbed::istrue"],
+  ["Só áudio dual", "stream.dual::istrue"],
+  ["Mais de 50 seeders", "stream.seeders::>50"],
+  ["Só via debrid", "stream.type::=debrid"],
+  ["Só em séries", "stream.seasonEpisode::exists"],
+  ["Só em filmes", "stream.seasonEpisode::exists::isfalse"]
+];
+const MAX_LINES = 12;
+let designField = { field: "text", i: 0 };
+
 function validateFormat(model) {
-  if (
-    !model ||
-    Object.keys(model).sort().join(",") !== "description,name" ||
-    !["name", "description"].every(
-      (k) =>
-        typeof model[k] === "string" &&
-        model[k].trim() &&
-        model[k].length <= 8192,
-    )
-  )
-    throw Error(
-      "O JSON precisa de dois campos de texto, name e description (até 8192 caracteres cada).",
-    );
+  const fail = (message) => {
+    throw Error(message);
+  };
+  const only = (obj, keys, where) => {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj))
+      fail(where + " precisa ser um objeto JSON.");
+    const extra = Object.keys(obj).find((k) => !keys.includes(k));
+    if (extra) fail(where + " tem um campo desconhecido, " + extra + ".");
+  };
+  const text = (value, max, where) => {
+    if (typeof value !== "string" || !value.trim()) fail(where + " está sem texto.");
+    if ([...value].length > max) fail(where + " passa de " + max + " caracteres.");
+    return value;
+  };
+  if (model?.schema)
+    fail("Este arquivo é um perfil completo. Importe em Gerenciar perfis.");
+  if (!model || !(Object.hasOwn(model, "lines") || Object.hasOwn(model, "version"))) {
+    only(model, ["name", "description"], "O modelo");
+    return {
+      name: text(model.name, 8192, "O campo name"),
+      description: text(model.description, 8192, "O campo description"),
+    };
+  }
+  only(model, ["version", "name", "lines"], "O design");
+  if (model.version !== 1) fail("O design precisa de version com o valor 1.");
+  if (!Array.isArray(model.lines) || model.lines.length > MAX_LINES)
+    fail("O design precisa de lines, uma lista com até " + MAX_LINES + " linhas.");
+  return {
+    version: 1,
+    name: text(model.name, 1024, "O título"),
+    lines: model.lines.map((line, i) => {
+      const where = "A linha " + (i + 1);
+      only(line, ["icon", "text", "when"], where);
+      const out = {};
+      if (line.icon) {
+        out.icon = text(line.icon, 16, "O ícone da linha " + (i + 1));
+      }
+      out.text = text(line.text, 1024, where);
+      if (line.when) out.when = text(line.when, 512, "A condição da linha " + (i + 1));
+      return out;
+    }),
+  };
 }
-function exportFormat() {
-  const c = config;
+function manualDesign(c) {
   const audio =
-    '{stream.languages::exists["{stream.languageEmojis::join(\' / \')} "||""]}';
-  const fields = [
-    c.showName && "{stream.title} {stream.seasonEpisode::join(' ')}",
-    [
-      c.showSize && "{stream.size}",
-      c.showSeeds && '{stream.seeders::exists["{stream.seeders} seeders"||""]}',
-      c.showSource && "{stream.indexer}",
+    '{stream.audioLabel::exists["{stream.audioLabel}"||"Áudio não informado"]}';
+  const year =
+    '{stream.seasonEpisode::exists::isfalse::and::stream.year::exists[" ({stream.year})"||""]}';
+  const join = (...parts) => parts.filter(Boolean).join(" · ");
+  return {
+    version: 1,
+    name: join(
+      "{addon.name}",
+      c.compact && audio,
+      "{stream.resolutionLabel}",
+      '{stream.type::=debrid["RD"||""]}',
+    ),
+    lines: [
+      join(
+        !c.compact && audio,
+        c.showName && "{stream.title}" + year,
+        c.showName && "{stream.seasonEpisode::join(' ')}",
+      ),
+      join(
+        c.showSize && "{stream.size}",
+        c.showSeeds && "{stream.seedersLabel}",
+        c.showSource && "{stream.indexer}",
+      ),
+      c.showTech && "{stream.technical::join(' · ')}",
+      c.showFile && "{stream.filename}",
     ]
       .filter(Boolean)
-      .join(" · "),
-    c.showTech &&
-      "{stream.quality} {stream.codec} {stream.hdr::join(' ')} {stream.channels}",
-    c.showFile && "{stream.filename}",
-  ].filter(Boolean);
-  const model = c.custom
-    ? c.formatter
-    : {
-        name:
-          "{addon.name} · " + (c.compact ? audio : "") + "{stream.resolution}",
-        description:
-          (!c.compact ? audio : "") + (fields.join("\n") || "{addon.name}"),
-      };
+      .map((text) => ({ text })),
+  };
+}
+function designEditor() {
+  const f = config.formatter;
+  if (!f.lines)
+    return section(
+      "Modelo importado",
+      '<p>Este modelo usa o formato de texto livre. Converta para editar linha por linha.</p><details><summary>Ver modelo</summary><pre id="modelPreview">' +
+        esc(JSON.stringify(f, null, 2)) +
+        '</pre></details><div class="linkrow"><button class="outline" id="toLines">Converter em linhas</button></div>',
+    );
+  const act = (what, i, icon, text, off) =>
+    '<button class="outline" data-line="' +
+    what +
+    '" data-i="' +
+    i +
+    '" aria-label="' +
+    text +
+    " linha " +
+    (i + 1) +
+    '" ' +
+    (off ? "disabled" : "") +
+    ">" +
+    ic(icon) +
+    "</button>";
+  const condition = (line, i) => {
+    const known = CONDITIONS.some(([, expr]) => expr === line.when);
+    return (
+      '<select data-design="when" data-i="' +
+      i +
+      '" aria-label="Quando mostrar a linha ' +
+      (i + 1) +
+      '"><option value="">Mostrar sempre que houver dado</option>' +
+      [
+        ...CONDITIONS,
+        ...(line.when && !known ? [["Condição do JSON", line.when]] : []),
+      ]
+        .map(
+          ([name, expr]) =>
+            '<option value="' +
+            esc(expr) +
+            '" ' +
+            (line.when === expr ? "selected" : "") +
+            ">" +
+            esc(name) +
+            "</option>",
+        )
+        .join("") +
+      "</select>"
+    );
+  };
+  return section(
+    "Título e linhas",
+    '<label class="designname"><b>Título do cartão</b><input type="text" data-design="name" maxlength="1024" spellcheck="false" value="' +
+      esc(f.name) +
+      '"></label>' +
+      f.lines
+        .map(
+          (line, i) =>
+            '<div class="designline"><input type="text" class="designicon" data-design="icon" data-i="' +
+            i +
+            '" maxlength="16" aria-label="Ícone da linha ' +
+            (i + 1) +
+            '" value="' +
+            esc(line.icon || "") +
+            '"><input type="text" data-design="text" data-i="' +
+            i +
+            '" maxlength="1024" spellcheck="false" aria-label="Texto da linha ' +
+            (i + 1) +
+            '" value="' +
+            esc(line.text) +
+            '"><div class="designtools">' +
+            condition(line, i) +
+            act("up", i, "up", "Subir", i === 0) +
+            act("down", i, "lower", "Descer", i === f.lines.length - 1) +
+            act("remove", i, "x", "Remover", false) +
+            "</div></div>",
+        )
+        .join("") +
+      '<div class="linkrow"><button class="outline" data-line="add" data-i="' +
+      f.lines.length +
+      '" ' +
+      (f.lines.length >= MAX_LINES ? "disabled" : "") +
+      ">" +
+      ic("plus") +
+      'Adicionar linha</button><select id="insertBlock" aria-label="Inserir informação no campo em edição"><option value="">Inserir informação…</option>' +
+      BLOCKS.map(
+        ([name, code]) =>
+          '<option value="' + esc(code) + '">' + esc(name) + "</option>",
+      ).join("") +
+      '</select></div><p class="hint">A informação entra no último campo de texto usado. No Windows, abra os emojis com <b>Win + ponto</b>. Linhas sem dado somem junto com o ícone, e separadores · • | sobrando são removidos.</p>',
+  );
+}
+const designInput = (field, i) =>
+  document.querySelector(
+    '[data-design="' + field + '"]' + (field === "name" ? "" : '[data-i="' + i + '"]'),
+  );
+function editLines(what, i) {
+  const lines = config.formatter.lines;
+  let to = i;
+  if (what === "add") {
+    if (lines.length >= MAX_LINES) return;
+    lines.push({ icon: "🎬", text: "{stream.title}" });
+  } else if (what === "remove") {
+    lines.splice(i, 1);
+    to = Math.min(i, lines.length - 1);
+  } else {
+    to = what === "up" ? i - 1 : i + 1;
+    if (to < 0 || to >= lines.length) return;
+    [lines[i], lines[to]] = [lines[to], lines[i]];
+  }
+  designField = { field: to < 0 ? "name" : "text", i: to };
+  render();
+  const button =
+    what === "up" || what === "down"
+      ? document.querySelector(
+          '[data-line="' + what + '"][data-i="' + to + '"]:enabled',
+        )
+      : null;
+  (button || designInput(designField.field, to))?.focus({ preventScroll: true });
+}
+function insertBlock(el) {
+  const code = el.value;
+  el.value = "";
+  const field =
+    designInput(designField.field, designField.i) || designInput("name");
+  if (!code || !field) return;
+  field.setRangeText(code, field.selectionStart, field.selectionEnd, "end");
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  field.focus({ preventScroll: true });
+}
+$("editor").addEventListener("focusin", (e) => {
+  const { design, i } = e.target.dataset;
+  if (design === "name" || design === "text")
+    designField = { field: design, i: Number(i || 0) };
+});
+let designTimer;
+$("editor").addEventListener("input", (e) => {
+  const { design, i } = e.target.dataset;
+  if (!design) return;
+  const value = e.target.value;
+  if (design === "name") config.formatter.name = value;
+  else {
+    const line = { ...config.formatter.lines[i], [design]: value };
+    // Mesma ordem e mesmos campos da validação, para comparar com o perfil salvo.
+    config.formatter.lines[i] = {
+      ...(line.icon ? { icon: line.icon } : {}),
+      text: line.text,
+      ...(line.when ? { when: line.when } : {}),
+    };
+  }
+  clearTimeout(designTimer);
+  designTimer = setTimeout(preview, 250);
+});
+function formatMessage(message, error = false) {
+  const field = $("formatHelp");
+  if (!field) {
+    notify(message);
+    return;
+  }
+  field.className = error ? "error" : "";
+  field.textContent = message;
+}
+function applyDesign(model, message) {
+  config.formatter = copy(model);
+  config.custom = true;
+  designField = { field: "text", i: 0 };
+  render();
+  notify(message);
+}
+function replaceDesign(model, message) {
+  if (!config.formatter) {
+    applyDesign(model, message);
+    return;
+  }
+  modal(
+    "Substituir o design atual?",
+    '<p>O design deste perfil será trocado na tela. Exporte antes se quiser guardar uma cópia.</p><button class="primary" id="confirmDesign">Substituir</button>',
+  );
+  $("confirmDesign").onclick = () => {
+    closeDlg();
+    applyDesign(model, message);
+  };
+}
+async function convertToLines() {
+  const cfg = config;
+  const { name, description } = config.formatter;
+  try {
+    // Variáveis e condições não contêm quebras, então cada linha é independente.
+    const model = validateFormat({
+      version: 1,
+      name: name.replace(/\s*\n\s*/g, " "),
+      lines: description
+        .split(/\r?\n/)
+        .filter((s) => s.trim())
+        .map((text) => ({ text })),
+    });
+    await api("preview", { formatter: model, rows: [{}] });
+    if (config !== cfg) return;
+    applyDesign(model, "Modelo convertido em linhas. Salve o perfil para aplicar.");
+  } catch (err) {
+    formatMessage("Não foi possível converter. " + err.message, true);
+  }
+}
+function downloadJson(filename, data) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(
-    new Blob([JSON.stringify(model, null, 2)], { type: "application/json" }),
+    new Blob([JSON.stringify(data, null, 2) + "\n"], { type: "application/json" }),
   );
-  link.download = "formatter.json";
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 2500);
+}
+async function exportFormat() {
+  try {
+    const model = validateFormat(
+      config.custom ? config.formatter : manualDesign(config),
+    );
+    // O servidor confere as variáveis para o arquivo poder ser reimportado.
+    await api("preview", { formatter: model, rows: [{}] });
+    downloadJson("TupiStream-design.json", model);
+    formatMessage("");
+  } catch (err) {
+    formatMessage("Não foi possível exportar. " + err.message, true);
+  }
 }
 $("formatFile").onchange = async (e) => {
   const file = e.target.files[0];
@@ -1430,24 +1746,19 @@ $("formatFile").onchange = async (e) => {
   const cfg = config;
   try {
     if (file.size > 65536) throw Error("O limite de importação é 64 KB.");
-    const fmt = JSON.parse((await file.text()).replace(/^\uFEFF/, ""));
-    validateFormat(fmt);
+    const fmt = validateFormat(
+      JSON.parse((await file.text()).replace(/^\uFEFF/, "")),
+    );
     await api("preview", { formatter: fmt, rows: [{}] });
     if (config !== cfg) return;
-    config.formatter = fmt;
-    config.custom = true;
-    render();
-    notify("Modelo importado. Salve o perfil para aplicar.");
+    applyDesign(fmt, "Design importado. Salve o perfil para aplicar.");
   } catch (err) {
-    const field = $("formatHelp");
-    const message =
+    formatMessage(
       err instanceof SyntaxError
-        ? "JSON inválido. O modelo anterior foi preservado."
-        : err.message;
-    if (field) {
-      field.className = "error";
-      field.textContent = message;
-    } else notify(message);
+        ? "JSON inválido. O design anterior foi preservado."
+        : err.message,
+      true,
+    );
   }
 };
 async function customPreview(list, generation) {
@@ -1471,6 +1782,14 @@ async function customPreview(list, generation) {
       indexer: x.sources.map((i) => sources[i]).join(" + "),
       languages: langs,
       audio: langs,
+      resolutionLabel: x.q === "Indefinida" ? null : x.q,
+      audioLabel: { dual: "Dual PT-BR/EN", dub: "Dublado PT-BR", en: "EN", pt: "PT-PT", na: "" }[x.l],
+      seedersLabel: x.seeds === null ? "" : x.seeds + " seeders est.",
+      technical: [x.format, x.codec, x.hdr === "SDR" ? "" : x.hdr, x.ch].filter(Boolean),
+      languageNames: langs.map(
+        (l) =>
+          ({ "pt-br": "Português (Brasil)", en: "Inglês", "pt-pt": "Português (Portugal)" })[l],
+      ),
       languageEmojis: langs
         .map((l) => ({ "pt-br": "🇧🇷", en: "🇺🇸", "pt-pt": "🇵🇹" })[l])
         .concat(
@@ -1506,7 +1825,8 @@ async function customPreview(list, generation) {
     };
   });
   try {
-    const out = await api("preview", { formatter: config.formatter, rows });
+    const formatter = validateFormat(config.formatter);
+    const out = await api("preview", { formatter, rows });
     if (generation !== previewId) return;
     $("results").innerHTML = out
       .map(
@@ -1519,7 +1839,11 @@ async function customPreview(list, generation) {
       )
       .join("");
   } catch (e) {
-    if (generation === previewId) $("results").textContent = e.message;
+    if (generation === previewId)
+      $("results").innerHTML =
+        '<div class="empty" role="alert"><h2>Design incompleto</h2><p>' +
+        esc(e.message) +
+        "</p></div>";
   }
 }
 start().catch((e) => {

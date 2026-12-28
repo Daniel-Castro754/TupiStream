@@ -967,3 +967,42 @@ button:disabled + small {
     gap: 0;
   }
 }
+.designname input {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+}
+.designline {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 8px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.designname input,
+.designline input {
+  font-size: 14px;
+}
+.designline .designicon {
+  text-align: center;
+  font-size: 17px;
+  padding-inline: 4px;
+}
+.designtools {
+  grid-column: 2;
+  display: flex;
+  gap: 6px;
+}
+.designtools select {
+  flex: 1;
+  min-width: 0;
+}
+.designtools button {
+  padding: 5px 8px;
+}
+@media (max-width: 760px) {
+  .designname input,
+  .designline input {
+    font-size: 16px;
+  }
+}
