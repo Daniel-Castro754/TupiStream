@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "name": "{addon.name} {stream.resolutionLabel} {stream.hdr::join(' ')}",
+  "lines": [
+    {
+      "icon": "🎬",
+      "text": "{stream.title} {stream.seasonEpisode::join(' ')}{stream.seasonEpisode::exists::isfalse::and::stream.year::exists[\"({stream.year})\"||\"\"]}"
+    },
+    {
+      "icon": "🌎",
+      "text": "{stream.languageNames::join(' / ')} · {stream.dubbed::istrue[\"Dublado\"||\"\"]}"
+    },
+    {
+      "icon": "💾",
+      "text": "{stream.size} · {stream.seedersLabel}"
+    },
+    {
+      "icon": "📡",
+      "text": "{stream.indexer}"
+    },
+    {
+      "icon": "🔥",
+      "text": "Muitos seeders",
+      "when": "stream.seeders::>50"
+    }
+  ]
+}
